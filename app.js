@@ -1,5 +1,6 @@
 /* Ruta del día — app de reparto (todo se guarda en el móvil) */
 {
+const VER = '13-12 10:09';   // la cambia publicar.sh
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -815,7 +816,14 @@ $$('nav button').forEach(b => b.addEventListener('click', () => { S.view = b.dat
   if (msg && (recovered || done || n || S.view !== 'add')) toast('✔ ' + msg, 7000);
   if (S.stops.some(s => s.geo === 'pending')) geocodeAll();
 })();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
+$('#sVer').textContent = 'Versión ' + VER;
+/* actualizar: borra solo los archivos de la app guardados; las paradas y fotos NO se tocan */
+$('#sUpd').onclick = async () => {
+  save(); $('#sUpd').textContent = 'Actualizando…';
+  try { for (const r of await navigator.serviceWorker?.getRegistrations?.() || []) await r.unregister(); for (const k of await caches.keys()) await caches.delete(k); } catch {}
+  location.replace(location.pathname + '?v=' + Date.now());
+};
 /* visor de la foto de la etiqueta: ampliar, mover, cerrar */
 const PH = { z: 1, fit: 1 };
 function phSet(z, cx, cy){
