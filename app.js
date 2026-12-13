@@ -1,6 +1,6 @@
 /* Ruta del día — app de reparto (todo se guarda en el móvil) */
 {
-const VER = '13-12 11:15';   // la cambia publicar.sh
+const VER = '13-12 11:26';   // la cambia publicar.sh
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -535,7 +535,21 @@ function variants(name){
    Tolera erratas, pero a veces propone OTRA calle: solo se acepta sola si coinciden nombre, número y CP. */
 const TYPE_RE = /^(c\/|cl\.?|calle|carrer|avinguda|avenida|avda\.?|av\.|passeig|paseo|pg\.?|plaza|pla[cç]a|pl\.|rambla|ronda|cam[ií]|camino|carretera|ctra\.?|travessera|traves[ií]a|passatge|pasaje|via|v[ií]a)\s+/i;
 const plainName = t => String(t || '').split(',')[0].replace(/\s*\d.*$/, '').replace(TYPE_RE, '').replace(/\b[ld]["'’]\s*/ig, '').trim();
-const nameKey = t => norm(plainName(t));
+const ES_CA = { mayor: 'major', san: 'sant', fuente: 'font', iglesia: 'esglesia', puente: 'pont', rio: 'riu', nueva: 'nova', nuevo: 'nou', vieja: 'vella', viejo: 'vell', estacion: 'estacio', mar: 'mar', virgen: 'verge', jose: 'josep', juan: 'joan', pedro: 'pere', jaime: 'jaume', jorge: 'jordi', pablo: 'pau', cataluna: 'catalunya', espana: 'espanya' };
+const ART = new Set(['d', 'l', 'de', 'del', 'la', 'les', 'els', 'el', 'los', 'las', 'i', 'y', 'dels']);
+const nameKey = t => plainName(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z\s-]/g, ' ').split(/[\s-]+/).filter(w => w && !ART.has(w)).map(w => ES_CA[w] || w).join('');
+const nameMatch = (a, b) => a === b || (!!a && !!b && levD(a, b) <= Math.max(1, Math.floor(Math.min(a.length, b.length) * 0.2)));
+const TYPES_C = [[/^(c\/|cl\.?|calle|carrer|cr\.)$/, 'c'], [/^(av\.?|avda\.?|avd\.?|avenida|avinguda)$/, 'av'], [/^(pg\.?|paseo|passeig|pº)$/, 'pg'], [/^(pl\.?|plaza|pla[cç]a)$/, 'pl'], [/^(rambla|rbla\.?)$/, 'rb'], [/^ronda$/, 'rd'], [/^(cam[ií]|camino)$/, 'cm'], [/^(ctra\.?|carretera)$/, 'ct'], [/^(passatge|pasaje|ptge\.?)$/, 'pj'], [/^(travessera|traves[ií]a)$/, 'tr']];
+const typeKey = t => { const w = (String(t || '').trim().split(/\s+/)[0] || '').toLowerCase(); for (const [re, k] of TYPES_C) if (re.test(w)) return k; return ''; };
+const typeOk = (a, b) => { const x = typeKey(a), y = typeKey(b); return !x || !y || x === y; };
+const nearPortal = (list, num) => { const n = +num || 0; return list.slice().sort((a, b) => (Math.abs(a.portalNumber - n) + (a.portalNumber % 2 !== n % 2 ? 1000 : 0)) - (Math.abs(b.portalNumber - n) + (b.portalNumber % 2 !== n % 2 ? 1000 : 0)))[0]; };
+/* busca en el callejero: portal exacto, o la misma calle con otro número (para situarla cerca y avisar) */
+function ccMatch(s, list){
+  const key = nameKey(s.addr), num = numOf(s.addr);
+  const same = list.filter(x => x.type === 'portal' && sameTown(s.city, x.muni) && (!s.cp || !x.postalCode || x.postalCode.slice(0, 3) === s.cp.slice(0, 3)) && typeOk(s.addr, x.address) && nameMatch(key, nameKey(x.address)));
+  const exact = num && same.find(x => String(x.portalNumber) === num && (!s.cp || x.postalCode === s.cp)) || num && same.find(x => String(x.portalNumber) === num);
+  return exact ? { exact } : same.length ? { near: nearPortal(same, num) } : {};
+}
 const numOf = a => ((String(a || '').match(/(\d+)\s*[a-zA-Z]?\s*$/) || [])[1] || '');
 const sameTown = (a, b) => { a = norm(a); b = norm(b); if (!a || !b) return true; const n = Math.min(6, a.length, b.length); return a.slice(0, n) === b.slice(0, n); };
 async function carto(s){
@@ -543,10 +557,10 @@ async function carto(s){
   const k = 'cc:' + q.toLowerCase(); if (GEO[k]) return GEO[k];
   const r = await fetch('https://www.cartociudad.es/geocoder/api/geocoder/candidates?limit=6&q=' + encodeURIComponent(q));
   if (!r.ok) return [];
-  const list = (await r.json() || []).filter(x => x.type === 'portal' && x.lat && x.lng);
-  GEO[k] = list; return list;
+  const list = (await r.json() || []).filter(x => /portal|callejero/.test(x.type) && x.lat && x.lng);
+  if (list.length) GEO[k] = list; return list;
 }
-const prettyCarto = (x, s) => { const t = (s.addr.match(TYPE_RE) || [''])[0];
+const prettyCarto = (x, s) => { const t = (s.addr.match(TYPE_RE) || [''])[0] || String(x.address || '').split(/\s+/)[0].toLowerCase().replace(/^./, c => c.toUpperCase()) + ' ';
   const n = plainName(x.address).replace(/"/g, "'").toLowerCase().replace(/(^|[\s'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).replace(/\b(De|Del|La|Les|Els|El|I)\b/g, w => w.toLowerCase());
   const lart = /\bl["'’]/i.test(x.address) ? "l'" : '';
   return (t || '') + (lart && !/^l'/i.test(n) ? 'de ' + lart : '') + n; };
@@ -554,7 +568,12 @@ async function suggest(s){
   // a) CartoCiudad: misma numeración y CP de la zona, nombre casi igual (una o dos letras)
   try {
     const num = numOf(s.addr), key = nameKey(s.addr);
-    for (const x of await carto(s)) {
+    const fz = (await carto(s)).filter(x => x.type === 'portal' && sameTown(s.city, x.muni) && (!s.cp || !x.postalCode || x.postalCode.slice(0, 3) === s.cp.slice(0, 3)) && levD(key, nameKey(x.address)) <= Math.max(1, Math.floor(key.length * 0.25)));
+    if (fz.length) { const ex = fz.find(x => String(x.portalNumber) === num), x = ex || nearPortal(fz, num);
+      return { note: ex ? (s.cp && x.postalCode !== s.cp ? `el callejero la pone en el CP ${x.postalCode}` : '') : `ojo: no encuentro el nº ${num} en esa calle, revisa el número`,
+        addr: prettyCarto(x, s) + ' ' + num, cp: s.cp || x.postalCode, city: x.muni || s.city, lat: +x.lat, lon: +x.lng, exact: !!ex, road: plainName(x.address), pc: x.postalCode, nearNo: ex ? null : x.portalNumber };
+    }
+    for (const x of []) {
       if (String(x.portalNumber) !== num) continue;
       if (!sameTown(s.city, x.muni)) continue;
       if (s.cp && x.postalCode && x.postalCode.slice(0, 3) !== s.cp.slice(0, 3)) continue;
@@ -595,19 +614,23 @@ async function geocodeAll(){
       while ((s = S.stops.find(x => x.geo === 'pending'))) {
         geoInfo();
         // 1.º callejero oficial: solo si coinciden calle, número y CP exactamente
-        let g = { fail: true };
-        try { const num = numOf(s.addr), key = nameKey(s.addr);
-          const x = (await carto(s)).find(x => String(x.portalNumber) === num && nameKey(x.address) === key && (!s.cp || x.postalCode === s.cp) && sameTown(s.city, x.muni));
-          if (x) g = { lat: +x.lat, lon: +x.lng, exact: true, road: plainName(x.address), pc: x.postalCode };
+        let g = { fail: true }, near = null;
+        try { const m = ccMatch(s, await carto(s));
+          if (m.exact) { g = { lat: +m.exact.lat, lon: +m.exact.lng, exact: true, road: plainName(m.exact.address), pc: m.exact.postalCode };
+            // nombre oficial (Google Maps / Waze navegan con este texto); se guarda cómo estaba escrito
+            if (nameKey(s.addr) !== nameKey(m.exact.address)) { s.orig = s.orig || s.addr; s.addr = (prettyCarto(m.exact, s) + ' ' + ((s.addr.match(/\d+\s*[a-zA-Z]?\s*$/) || [''])[0]).trim()).trim(); }
+          }
+          near = m.near || null;
         } catch {}
-        // 2.º OpenStreetMap
-        if (g.fail) g = await geocode(qOf(s));
+        // 2.º OpenStreetMap (si da el portal exacto, vale; si solo da la calle, mejor el portal más cercano del callejero)
+        if (g.fail) { const o = await geocode(qOf(s)); if (!o.fail && (o.exact || !near)) g = o; }
+        if (g.fail && near) g = { lat: +near.lat, lon: +near.lng, exact: false, road: plainName(near.address), pc: near.postalCode, nearNo: near.portalNumber };
         if (g.fail) {   // sin número: al menos situarla en su calle
           const street = s.addr.replace(/[,\s]*\d+.*$/, '');
           if (street && street !== s.addr) { g = await geocode([street, s.cp, s.city].filter(Boolean).join(', ')); if (!g.fail) g = { ...g, exact: false }; }
         }
         if (g.fail) { s.sug = await suggest(s).catch(() => null); }
-        if (g.fail) s.geo = 'fail'; else { s.lat = g.lat; s.lon = g.lon; s.geo = g.exact ? 'ok' : 'approx'; s.road = g.road || ''; s.pc = g.pc || ''; }
+        if (g.fail) s.geo = 'fail'; else { s.lat = g.lat; s.lon = g.lon; s.geo = g.exact ? 'ok' : 'approx'; s.road = g.road || ''; s.pc = g.pc || ''; s.nearNo = g.nearNo || null; s.geoOk = false; s.sug = null; }
         validate(s); save();
       }
     } catch { geoErr = true; }
@@ -620,18 +643,22 @@ let geoRun = null, geoErr = false;
 const bare = t => norm(String(t || '').replace(/\d.*$/, '').replace(/^(c\/|cl\.?|calle|carrer|avinguda|avenida|avda\.?|av\.|passeig|paseo|pg\.?|plaza|pla[cç]a|pl\.|rambla|ronda|cam[ií]|camino|carretera|ctra\.?|travessera)\s+/i, ''));
 function similar(a, b){ a = bare(a); b = bare(b); if (!a || !b) return true; if (a.includes(b) || b.includes(a)) return true;
   const m = Math.max(a.length, b.length); let same = 0; for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] === b[i]) same++; return same / m > 0.7; }
+function approxWhy(s){
+  if (s.geo !== 'approx' || s.geoOk) return '';
+  const n = numOf(s.addr);
+  return s.nearNo ? `no encuentro el portal ${n}: la sitúo en el nº ${s.nearNo}. Revisa el número` : `solo encuentro la calle, no el portal ${n}: el punto puede no ser exacto`;
+}
 function validate(s){
-  if (s.checked) {   // ya la revisaste tú: solo queda el aviso de que no está en el mapa
-    s.why = s.geo === 'fail' ? 'sigue sin aparecer en el mapa: no sale en el mapa y va al final de la ruta. Revisa calle y número' : ''; s.doubt = s.geo === 'fail'; return;
-  }
+  if (s.checked) { const w = s.geo === 'fail' ? 'sigue sin aparecer en el mapa: no sale en el mapa y va al final de la ruta. Revisa calle y número' : approxWhy(s); s.why = w; s.doubt = !!w; return; }
   const why = [];
   const zone = (S.zone || '').match(/\d{5}/g);
   if (zone && s.cp && !zone.includes(s.cp)) why.push('CP fuera de tu zona');
   if (s.geo === 'fail') why.push('no la encuentro en el mapa');
+  if (approxWhy(s)) why.push(approxWhy(s));
   if (s.geo !== 'fail' && s.pc && s.cp && s.pc.slice(0, 5) !== s.cp) why.push(`el mapa dice CP ${s.pc}`);
   if (s.geo !== 'fail' && s.road && !similar(s.addr, s.road)) why.push(`el mapa la sitúa en «${s.road}»`);
   if (s.lat != null && S.base.lat != null) { const km = dist(S.base, s); if (km > (+S.maxKm || 20)) why.push(`a ${Math.round(km)} km de la base`); }
-  s.why = why.join(' · '); s.doubt = s.doubt || !!why.length;
+  s.why = why.join(' · '); s.doubt = !!why.length;
 }
 function geoInfo(){
   const t = S.stops.length, p = S.stops.filter(s => s.geo === 'pending').length;
@@ -715,7 +742,7 @@ function badges(s){
     (s.bultos > 1 ? `<span class="badge b-warn">📦 ${s.bultos} BULTOS</span>` : '') +
     ({ ok: '<span class="badge b-ok">entregado</span>', aus: '<span class="badge b-warn">ausente/incidencia</span>', rep: '<span class="badge b-norm">reprogramado</span>' }[s.status] || '');
 }
-const line = s => `<div class="addr">${esc(s.addr)}</div>${s.geo === 'pending' ? '<div class="sub">⏳ buscándola en el mapa…</div>' : ''}<div class="sub">${esc([s.cp, s.city].filter(Boolean).join(' '))}${s.extra ? ' · ' + esc(s.extra) : ''}</div>${s.doubt && s.why ? `<div style="color:var(--warn);font-size:14px;font-weight:700">⚠ ${esc(s.why)}${s.geo === 'fail' && !s.checked ? ' (seguramente mal leída)' : ''}</div>` : ''}${s.sug && s.geo === 'fail' ? `<div style="margin-top:6px;font-size:16px">¿Es <b>${esc(s.sug.addr)}, ${esc(s.sug.cp)} ${esc(s.sug.city || '')}</b>?${s.sug.note ? ` <span style="color:var(--warn)">(${esc(s.sug.note)})</span>` : ''}</div><button class="g" data-a="sug" data-id="${s.id}" style="margin-top:6px;width:100%;padding:12px;font-size:17px;font-weight:800">✔ Sí, corregir</button>` : ''}`;
+const line = s => `<div class="addr">${esc(s.addr)}</div>${s.orig ? `<div class="sub">✎ corregida (estaba escrita «${esc(s.orig)}»)</div>` : ''}${s.geo === 'pending' ? '<div class="sub">⏳ buscándola en el mapa…</div>' : ''}<div class="sub">${esc([s.cp, s.city].filter(Boolean).join(' '))}${s.extra ? ' · ' + esc(s.extra) : ''}</div>${s.doubt && s.why ? `<div style="color:var(--warn);font-size:14px;font-weight:700">⚠ ${esc(s.why)}${s.geo === 'fail' && !s.checked ? ' (seguramente mal leída)' : ''}</div>` : ''}${s.geo === 'approx' && s.doubt && !s.geoOk ? `<div class="row" style="margin-top:6px;gap:6px"><button class="s" data-a="geomap" data-id="${s.id}">🗺 Ver dónde la pongo</button><button class="s" data-a="geook" data-id="${s.id}">📍 Está bien situada</button></div>` : ''}${s.sug && (s.geo === 'fail' || s.geo === 'approx') ? `<div style="margin-top:6px;font-size:16px">¿Es <b>${esc(s.sug.addr)}, ${esc(s.sug.cp)} ${esc(s.sug.city || '')}</b>?${s.sug.note ? ` <span style="color:var(--warn)">(${esc(s.sug.note)})</span>` : ''}</div><button class="g" data-a="sug" data-id="${s.id}" style="margin-top:6px;width:100%;padding:12px;font-size:17px;font-weight:800">✔ Sí, corregir</button>` : ''}`;
 
 function renderRoute(){
   const L = ordered(), n = L.length;
@@ -735,9 +762,11 @@ function renderRoute(){
 $('#routeList').onclick = e => {
   const b = e.target.closest('[data-a]'); if (!b) return;
   const id = b.dataset.id, i = S.route.indexOf(id), s = byId(id);
+  if (b.dataset.a === 'geomap') { window.open(`https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lon}`, '_blank'); return; }
+  if (b.dataset.a === 'geook') { s.geoOk = true; validate(s); save(); render(); return toast('📍 Ubicación confirmada'); }
   if (b.dataset.a === 'sug' && s.sug) { const g = s.sug;
-    Object.assign(s, { addr: g.addr, cp: g.cp, city: g.city, lat: g.lat, lon: g.lon, geo: g.exact ? 'ok' : 'approx', road: g.road, pc: g.pc, checked: true, doubt: false, why: '' }); delete s.sug;
-    save(); render(); return toast('✔ Corregida: ' + s.addr); }
+    Object.assign(s, { addr: g.addr, cp: g.cp, city: g.city, lat: g.lat, lon: g.lon, geo: g.exact ? 'ok' : 'approx', road: g.road, pc: g.pc, nearNo: g.nearNo || null, geoOk: false, checked: true }); delete s.sug;
+    validate(s); save(); render(); return toast(s.doubt ? '⚠ Corregida, pero ' + s.why : '✔ Corregida: ' + s.addr); }
   if (b.dataset.a === 'edit') return openEdit(s);
   if (b.dataset.a === 'up' && i > 0) [S.route[i-1], S.route[i]] = [S.route[i], S.route[i-1]];
   if (b.dataset.a === 'down' && i < S.route.length - 1) [S.route[i+1], S.route[i]] = [S.route[i], S.route[i+1]];
@@ -761,7 +790,7 @@ $('#eOk').onclick = () => {
   const s = editing; if (!s) return;
   const addr = $('#eAddr').value.trim(), cp = $('#eCp').value.trim(), city = $('#eCity').value.trim();
   if (!addr) return;
-  if (addr !== s.addr || cp !== s.cp || city !== s.city) { Object.assign(s, { addr, cp, city, lat: null, lon: null, geo: 'pending', doubt: false, sug: null }); setTimeout(geocodeAll, 0); }
+  if (addr !== s.addr || cp !== s.cp || city !== s.city) { Object.assign(s, { addr, cp, city, lat: null, lon: null, geo: 'pending', doubt: false, sug: null, orig: null }); setTimeout(geocodeAll, 0); }
   s.extra = $('#eExtra').value.trim(); s.bultos = Math.max(1, +$('#eBul').value || 1);
   s.checked = true; s.doubt = false; s.why = '';   // revisada por Ana
   const to = Math.min(S.route.length, Math.max(1, +$('#ePos').value || 1)) - 1;
@@ -997,6 +1026,41 @@ function viewPhoto(src){
 $('#phIn').onclick = () => phSet(PH.z * 1.5);
 $('#phOut').onclick = () => phSet(PH.z / 1.5);
 $('#phClose').onclick = () => $('#photoBox').classList.remove('on');
+/* sugerencias al escribir la calle (callejero oficial): evita errores al meterla a mano */
+function attachAC(aSel, cpSel, citySel){
+  const inp = $(aSel); if (!inp) return;
+  const box = document.createElement('div'); box.className = 'acl'; inp.insertAdjacentElement('afterend', box);
+  let t = null, seq = 0;
+  inp.addEventListener('input', () => {
+    clearTimeout(t); const v = inp.value.trim(); if (v.length < 4) { box.innerHTML = ''; return; }
+    t = setTimeout(async () => {
+      const my = ++seq, num = numOf(v), city = ($(citySel).value || '').trim() || S.city || commonCity();
+      let list = [];
+      try { const r = await fetch('https://www.cartociudad.es/geocoder/api/geocoder/candidates?limit=10&q=' + encodeURIComponent([plainName(v) + (num ? ' ' + num : ''), city].filter(Boolean).join(', '))); list = await r.json(); } catch {}
+      if (my !== seq) return;
+      const seen = new Set(), opts = [];
+      for (const x of list || []) {
+        if (!x.address || !/portal|callejero/.test(x.type)) continue;
+        if (city && x.muni && !sameTown(city, x.muni)) continue;
+        const k = nameKey(x.address) + '|' + (x.postalCode || ''); const ok = !!num && String(x.portalNumber) === num;
+        const prev = opts.find(o => o.k === k); if (prev) { if (ok) Object.assign(prev, { x, ok }); continue; }
+        opts.push({ k, x, ok });
+      }
+      opts.sort((a, b) => b.ok - a.ok);
+      box._o = opts.slice(0, 5); box._v = v; box._n = num;
+      box.innerHTML = box._o.length ? '<div class="tip" style="margin:4px 0">¿Quisiste decir…? (✔ = existe ese número)</div>' + box._o.map((o, i) => `<button type="button" data-i="${i}">${o.ok ? '✔ ' : ''}${esc(prettyCarto(o.x, { addr: v }))} ${esc(num || '')} <small>· ${esc(o.x.postalCode || '')} ${esc(o.x.muni || '')}</small></button>`).join('') : '';
+    }, 450);
+  });
+  box.addEventListener('mousedown', e => e.preventDefault());
+  box.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return; const o = box._o[+b.dataset.i];
+    inp.value = (prettyCarto(o.x, { addr: box._v }) + ' ' + (box._n || '')).trim();
+    if (o.x.postalCode) $(cpSel).value = o.x.postalCode; if (o.x.muni) $(citySel).value = o.x.muni;
+    box.innerHTML = ''; if (!box._n) { inp.focus(); toast('Añade el número del portal'); }
+  });
+  inp.addEventListener('blur', () => setTimeout(() => { box.innerHTML = ''; }, 250));
+}
+attachAC('#mAddr', '#mCp', '#mCity'); attachAC('#eAddr', '#eCp', '#eCity'); attachAC('#cAddr', '#cCp', '#cCity');
 addEventListener('keydown', e => { if (e.key === 'Escape') $('#photoBox').classList.remove('on'); });
 }
 
