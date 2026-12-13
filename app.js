@@ -133,7 +133,7 @@ function parseLabel(text){
   const m = street.match(/^(.*?\d+[a-z]?\b)\s*[,\s]\s*(.+)$/i);
   if (m && (FLOOR_RE.test(m[2]) || /^\d/.test(m[2]) || /,/.test(street))) { street = m[1]; extra = [m[2], extra].filter(Boolean).join(' · '); }
   // el lector confunde º con 9/o/°: «39 2» → «3º 2ª»
-  extra = extra.replace(/^(\d)[9o°]\s*(\d)\s*[aª]?$/i, '$1º $2ª').replace(/\b(\d)[o°]\b/g, '$1º').replace(/\b(\d)\s?[a](\b|$)/g, '$1ª');
+  extra = extra.replace(/^(\d)\s?[9o°%º]\s*(\d)\s*[aª4]?$/i, '$1º $2ª').replace(/\b(\d)[o°]\b/g, '$1º').replace(/\b(\d)\s?[a](\b|$)/g, '$1ª');
   if (!cp) warn.push('No encuentro el código postal.');
   if (!street) warn.push('No encuentro la calle.');
   else if (!/\d/.test(street)) warn.push('La calle no tiene número.');
@@ -283,7 +283,9 @@ function decide(text, conf, thumb, prio, mode){
   feedback('rv', '⚠ A revisar: ' + (p.addr || 'sin calle'));
 }
 function feedback(kind, txt){
-  const el = $('#camLast'); el.className = kind; el.textContent = txt;
+  const el = $('#camLast'); el.className = kind;
+  if (kind !== 'skip' || !camAuto) { feedback.h = [txt, ...(feedback.h || [])].slice(0, 3); }
+  el.innerHTML = (kind === 'skip' && camAuto ? `<div>${esc(txt)}</div>` : '') + (feedback.h || []).map((t, i) => `<div style="opacity:${1 - i * .3}">${esc(t)}</div>`).join('');
   status(txt); scanInfo();
   if (kind === 'ok') beep(880); if (kind === 'rv') beep(440);
 }
@@ -297,7 +299,8 @@ function beep(f){
 /* ---------- cámara continua ---------- */
 let stream = null, camPrio = false, camAuto = false, autoT = null;
 const V = $('#camV');
-async function camOpen(){
+async function camOpen(auto){
+  camAuto = !!auto;
   getSched().catch(() => {});                                  // se va preparando el lector
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
@@ -326,7 +329,8 @@ function grab(mode){
   enqueue({ c, thumb, prio: camPrio, mode });
   const f = $('#flash'); f.style.opacity = .6; setTimeout(() => f.style.opacity = 0, 80);
 }
-$('#camOpen').onclick = camOpen;
+$('#camOpen').onclick = () => camOpen(false);
+$('#vidOpen').onclick = () => camOpen(true);
 $('#camClose').onclick = camClose;
 $('#shot').onclick = () => grab('tap');
 $('#camPrio').onclick = () => { camPrio = !camPrio; $('#camPrio').classList.toggle('act', camPrio); $('#camPrio').textContent = camPrio ? 'PRIORITARIO' : 'No prioritario'; };
@@ -344,19 +348,30 @@ function small(src, sx, sy, sw, sh){
 const diff = (a, b) => { if (!a || !b) return 255; let s = 0; for (let i = 0; i < a.length; i += 2) s += Math.abs(a[i] - b[i]); return s / (a.length / 2); };
 function sharp(g){ let s = 0, n = 0; for (let y = 1; y < 53; y++) for (let x = 1; x < 95; x++) { const i = y*96 + x, l = 4*g[i] - g[i-1] - g[i+1] - g[i-96] - g[i+96]; s += l*l; n++; } return s / n; }
 function autoLoop(src, rect, st){
+  // dispara cuando: ha habido movimiento desde la última captura (paquete nuevo),
+  // y ahora la imagen está quieta y nítida. Si te quedas quieta en la misma etiqueta, no repite.
   const g = small(src, rect.x, rect.y, rect.w, rect.h);
-  const still = diff(g, st.prev) < 6, fresh = diff(g, st.last) > 18, crisp = sharp(g) > 60;
-  st.stable = still ? st.stable + 1 : 0; st.prev = g;
-  if (st.stable >= 2 && fresh && crisp) { st.last = g; return true; }
+  const motion = diff(g, st.prev), crisp = sharp(g) > 60;
+  if (st.last === undefined) st.armed = true;
+  if (motion > 12 || diff(g, st.last) > 25) st.armed = true;
+  st.stable = motion < 6 ? st.stable + 1 : 0; st.prev = g;
+  st.ready = st.armed && crisp;
+  if (st.armed && st.stable >= 2 && crisp) { st.last = g; st.armed = false; return true; }
   return false;
 }
 function setAuto(on, silent){
   camAuto = on; clearInterval(autoT);
-  $('#cam').classList.toggle('auto', on); $('#camMode').classList.toggle('act', on);
-  $('#camMode').textContent = on ? 'Modo: automático' : 'Modo: toque';
+  $('#cam').classList.toggle('auto', on);
+  $('#guide span').textContent = on ? '● VÍDEO · para 1 segundo con la etiqueta aquí' : 'Dirección del DESTINATARIO aquí'; $('#camMode').classList.toggle('act', on);
+  $('#camMode').textContent = on ? '● Automático (sin tocar)' : 'Pasar a automático';
   if (on) {
     const st = { stable: 0 };
-    autoT = setInterval(() => { if (V.videoWidth && autoLoop(V, guideRect(), st)) grab('auto'); }, 350);
+    autoT = setInterval(() => {
+      if (!V.videoWidth) return;
+      const hit = autoLoop(V, guideRect(), st), G = $('#guide');
+      G.classList.toggle('ready', !!st.ready && !hit);
+      if (hit) grab('auto');
+    }, 350);
     if (!silent) feedback('skip', 'Automático: pasa los paquetes despacio, uno a uno, y para 1 segundo en cada etiqueta');
   }
 }
