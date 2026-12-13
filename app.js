@@ -286,8 +286,26 @@ function labelThumb(c, rc){
   if (!rc) return null; const w = Math.min(1400, rc.w), t = document.createElement('canvas'); t.width = w; t.height = Math.round(rc.h * w / rc.w);
   t.getContext('2d').drawImage(c, rc.x, rc.y, rc.w, rc.h, 0, 0, t.width, t.height); return t.toDataURL('image/jpeg', 0.75);
 }
+function decideList(r, j, thumb){
+  // listado: entra sola cada fila que sale igual en las dos lecturas y está completa; el resto, a revisar.
+  // Si la misma lista se vuelve a leer (vídeo), lo que ya está no se repite.
+  let add = 0, rev = 0, dup = 0; const here = new Set();
+  for (const x of r.list) {
+    const k = keyOf(x), inStops = S.stops.some(s => keyOf(s) === k), inRev = S.review.some(y => y.cp === x.cp && norm(y.addr) === norm(x.addr));
+    if (x.confirmed && x.good) {
+      if (inStops && !here.has(k)) { dup++; continue; }
+      addOrMerge({ addr: x.addr, cp: x.cp, city: x.city || S.city, extra: x.extra, prio: x.prio || j.prio, thumb }, 'list'); here.add(k); add++; stats.added++;
+    } else {
+      if (inStops || inRev) { dup++; continue; }
+      toReview({ addr: x.addr, cp: x.cp, city: x.city, extra: x.extra, warn: x.warn }, r.text || '', thumb, x.prio || j.prio, false); rev++;
+    }
+  }
+  if (!add && !rev) return feedback('skip', 'Listado ya leído (' + dup + ' direcciones)');
+  feedback(rev ? 'rv' : 'ok', `📋 Listado: ${add} añadidas${rev ? ` · ⚠ ${rev} a revisar` : ''}${dup ? ` · ${dup} ya estaban` : ''}`);
+}
 function decide(r, j){
   const p = r.p, text = r.text || '', thumb = labelThumb(j.c, r.rect) || j.thumb, mode = j.mode;
+  if (r.list) return decideList(r, j, thumb);
   const isPrio = j.prio || OCR.PRIO_RE.test(text);
   if (mode === 'auto' && !(p.addr && p.cp)) { stats.skip++; return feedback('skip', 'Nada claro en esa imagen'); }
   if (p.good && r.confirmed) {   // dos lecturas iguales y sin avisos

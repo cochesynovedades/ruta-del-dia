@@ -216,6 +216,53 @@ function prep(src, r, kind, scale, rot = 0){
 }
 
 /* ---------- leer ---------- */
+/* ---------- LISTADOS: varias direcciones en una misma imagen (una por fila) ---------- */
+const NOPRIO = /\bno\s*-?\s*prioritari\w*/ig;
+function rowFloor(t){   // «29 19» → «2º 1ª», «19» → «1º», «39 24» → «3º 2ª», «Planta Baja», «Bajo B»
+  const named = t.match(/\b(planta\s+baja|bajos?(\s+[a-z])?\b|baixos?|[aá]tico|àtic|entlo\.?|entresuelo|local)/i);
+  if (named) return named[0].replace(/^./, c => c.toUpperCase());
+  const w = t.split(/[\s,]+/).filter(Boolean);
+  const pl = x => { const m = x.match(/^(\d{1,2})[º°o9]$/) || x.match(/^(\d{1,2})$/); return m ? (m[1].length === 2 && /9$/.test(x) && !/[º°o]/.test(x) ? m[1][0] : m[1]) : null; };
+  const pt = x => { const m = x.match(/^(\d)[ªa4*]?$/) || x.match(/^([a-hA-H])$/); return m ? m[1].toUpperCase() : null; };
+  const f = w[0] && pl(w[0]); if (!f) return fixFloor(t.trim());
+  const p = w[1] && pt(w[1]);
+  return f + 'º' + (p ? ' ' + p + (/\d/.test(p) ? 'ª' : '') : '');
+}
+function parseRow(raw, opts = {}){
+  let t = clean(raw).replace(/^\d{1,3}[.)]?\s+(?=\p{L})/u, '');   // número de fila del listado
+  t = fixType(t);
+  const m = t.match(STREET_RE); if (!m) return null;
+  t = t.slice(m.index + m[1].length);
+  const prio = PRIO_RE.test(t.replace(NOPRIO, ''));
+  t = t.replace(NOPRIO, ' ').replace(/\(?\b(prioritari\w*|amazon|urgente)\b\)?/ig, ' ').replace(/\s+/g, ' ').trim();
+  const nm = t.match(/^(.+?)[,\s]+(\d{1,4}[a-zA-Z]?|s\/n)\b[,\s]*(.*)$/i);
+  if (!nm) return { addr: tc(t.replace(/[,\s]+$/, '')), cp: '', city: '', extra: '', prio, warn: ['Sin número de portal.'], good: false };
+  const addr = tc(nm[1].replace(/[,\s]+$/, '')) + ' ' + nm[2];
+  let rest = fixDigits(nm[3]); const cpm = rest.match(CP_RE);
+  let floor = cpm ? rest.slice(0, cpm.index) : rest.replace(/[A-ZÀ-Ú][\p{L}' ]+$/u, '');
+  let city = cpm ? rest.slice(cpm.index + 5) : rest.slice(floor.length);
+  floor = floor.replace(/[,\s]+$/, '').trim(); city = clean(city.replace(/^[,\s-]+/, ''));
+  const warn = [];
+  if (!cpm) warn.push('Falta el código postal en esta fila.');
+  if (cpm && opts.area && !cpm[0].startsWith(opts.area)) warn.push('El CP no es de tu zona.');
+  return { addr, cp: cpm ? cpm[0] : '', city: city ? tc(city) : '', extra: floor ? rowFloor(floor) : '', prio, warn, good: !warn.length };
+}
+function parseList(L, opts = {}){
+  const rows = [];
+  for (const l of L) {
+    const t = clean(l.t); if (!t) continue;
+    const r = parseRow(t, opts);
+    if (r) { r.nc = l.nc ?? 100; rows.push(r); continue; }
+    // continuación de la fila anterior («del Vallès»): solo texto, sin números
+    const last = rows[rows.length - 1];
+    if (last && !/\d/.test(t) && t.length >= 4 && t.length < 40 && /^[\p{L}' ]+$/u.test(t) && last.city) last.city = tc(clean(last.city + ' ' + t.replace(NOPRIO, '').replace(/\bprioritari\w*/ig, '')));
+  }
+  for (const r of rows) if (r.good && r.nc < 70) { r.good = false; r.warn.push('Número poco claro: míralo en la foto.'); }
+  // es un listado solo si 2+ filas llevan calle y CP en la misma línea y no hay marcas de etiqueta
+  // (una etiqueta normal tiene remitente + destinatario: eso NO es un listado)
+  if (L.some(l => DEST_RE.test(l.t) || SEND_RE.test(l.t))) return null;
+  return rows.filter(r => r.cp).length >= 2 ? rows : null;
+}
 async function rec(sched, c){ const { data } = await sched.addJob('recognize', c, {}, { text: true, blocks: true }); return data; }
 function linesOf(data){
   const out = [];
@@ -238,7 +285,7 @@ async function read(sched, src, opts = {}){
     if (tries.length >= (opts.fast ? 3 : 5)) return { p: { good: false }, conf: 0, chars: 0, h: 0 };   // tope de pasadas
     const data = await rec(sched, prep(src, rr, kind, scale, rot)), L = linesOf(data);
     const p = parse(L, opts), conf = data.confidence || 0;
-    const res = { p, text: data.text, conf, kind, scale, rot, rect: rr, h: median(L.map(l => l.h).filter(h => h > 3)), chars: ((data.text || '').match(/[a-z0-9]/gi) || []).length };
+    const res = { list: parseList(L, opts), p, text: data.text, conf, kind, scale, rot, rect: rr, h: median(L.map(l => l.h).filter(h => h > 3)), chars: ((data.text || '').match(/[a-z0-9]/gi) || []).length };
     res.score = p.score + conf / 50;
     tries.push(`${kind}${rot ? '@' + rot : ''}×${scale.toFixed(1)}`);
     if (!best || res.score > best.score) best = res;
@@ -261,6 +308,19 @@ async function read(sched, src, opts = {}){
   };
   let r = await run('level', base(rect));
   if (r.h && r.h < 26 && rect.w * base(rect) < 4000) { r = await run('level', Math.min(8, base(rect) * Math.min(3, 34 / r.h))); }
+  // LISTADO: cada fila tiene que salir igual en dos lecturas distintas para entrar sola
+  if (r.list) {
+    const first = r; let other = await run('sauvola', r.scale);
+    if (!other.list) other = await run('sharp', r.scale);
+    const k2 = x => (x.addr.match(/\d+/g) || []).join('-') + '|' + x.cp;
+    const nm = x => x.addr.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
+    const rows = first.list.map(x => {
+      const y = (other.list || []).find(o => k2(o) === k2(x) && (nm(o) === nm(x) || lev(nm(o), nm(x)) <= 2));
+      const confirmed = !!y && x.good && y.good;
+      return { ...x, confirmed, warn: confirmed || !x.good ? x.warn : [...x.warn, 'Las dos lecturas no coinciden: compruébala con la foto.'] };
+    });
+    return { ...first, list: rows, tries, label: !!lab, confirmed: false };
+  }
   check(r);
   for (const k of ['sauvola', 'sharp']) { if (opts.fast && k === 'sharp' && !oks.length) break; r = await run(k, best.scale); if (check(r)) return fin(); }
   if (opts.fast) return fin();
