@@ -222,7 +222,7 @@ function rowFloor(t){   // «29 19» → «2º 1ª», «19» → «1º», «39 2
   const named = t.match(/\b(planta\s+baja|bajos?(\s+[a-z])?\b|baixos?|[aá]tico|àtic|entlo\.?|entresuelo|local)/i);
   if (named) return named[0].replace(/^./, c => c.toUpperCase());
   const w = t.split(/[\s,]+/).filter(Boolean);
-  const pl = x => { const m = x.match(/^(\d{1,2})[º°o9]$/) || x.match(/^(\d{1,2})$/); return m ? (m[1].length === 2 && /9$/.test(x) && !/[º°o]/.test(x) ? m[1][0] : m[1]) : null; };
+  const pl = x => { const m = x.match(/^(\d{1,2})[º°o9]$/) || x.match(/^(\d{1,2})$/); return m ? (m[1].length === 2 && /[90]$/.test(m[1]) ? m[1][0] : m[1]) : null; };
   const pt = x => { const m = x.match(/^(\d)[ªa4*]?$/) || x.match(/^([a-hA-H])$/); return m ? m[1].toUpperCase() : null; };
   const f = w[0] && pl(w[0]); if (!f) return fixFloor(t.trim());
   const p = w[1] && pt(w[1]);

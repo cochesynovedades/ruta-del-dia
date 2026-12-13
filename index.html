@@ -124,6 +124,11 @@ a{color:var(--y)}
   <div id="reviewBox"></div>
 
   <label class="card" style="display:block;cursor:pointer;margin-top:4px">
+    <b>📸 Foto con la cámara del móvil</b><div class="tip">Enfoca mejor (toca la etiqueta en la pantalla para enfocar). Úsala si con «Escanear» sale borroso. Un paquete por foto.</div>
+    <input type="file" id="photoNative" accept="image/*" capture="environment" hidden>
+  </label>
+
+  <label class="card" style="display:block;cursor:pointer;margin-top:4px">
     <b>🖼 Fotos o vídeo de la galería</b><div class="tip">Puedes elegir muchas fotos de golpe, o un vídeo pasando por los paquetes.</div>
     <input type="file" id="photo" accept="image/*,video/*" multiple hidden>
   </label>
@@ -219,7 +224,7 @@ a{color:var(--y)}
 
 <div id="cam" hidden>
   <video id="camV" playsinline muted autoplay></video>
-  <div id="guide"><span>Dirección del DESTINATARIO aquí</span></div>
+  <div id="guide"><span>Destinatario aquí · móvil a 25-30 cm</span></div>
   <div id="camTop"><div id="camCnt">0 añadidas</div><div id="camLast"></div></div>
   <div id="camBar">
     <div class="row" style="margin-bottom:10px">

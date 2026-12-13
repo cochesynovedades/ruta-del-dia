@@ -1,6 +1,6 @@
 /* Ruta del día — app de reparto (todo se guarda en el móvil) */
 {
-const VER = '13-12 10:09';   // la cambia publicar.sh
+const VER = '13-12 10:23';   // la cambia publicar.sh
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -287,12 +287,18 @@ function labelThumb(c, rc){
   if (!rc) return null; const w = Math.min(1400, rc.w), t = document.createElement('canvas'); t.width = w; t.height = Math.round(rc.h * w / rc.w);
   t.getContext('2d').drawImage(c, rc.x, rc.y, rc.w, rc.h, 0, 0, t.width, t.height); return t.toDataURL('image/jpeg', 0.75);
 }
+const numsOf = a => (String(a || '').match(/\d+/g) || []).join('-');
+const nearSame = (x, y) => numsOf(x.addr) === numsOf(y.addr) && (!x.cp || !y.cp || x.cp === y.cp) && (norm(x.addr) === norm(y.addr) || levD(norm(x.addr), norm(y.addr)) <= Math.max(3, Math.round(norm(x.addr).length * 0.35)));
 function decideList(r, j, thumb){
+  // pueblo: el más repetido en el listado (arregla «Sant Cugat alles», «Nopinxitado»…)
+  const cc = {}; for (const x of r.list) if (x.cp && x.city) cc[x.city] = (cc[x.city] || 0) + 1;
+  const lc = Object.entries(cc).sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (lc) for (const x of r.list) if (!x.city || x.city !== lc) x.city = lc;
   // listado: entra sola cada fila que sale igual en las dos lecturas y está completa; el resto, a revisar.
   // Si la misma lista se vuelve a leer (vídeo), lo que ya está no se repite.
   let add = 0, rev = 0, dup = 0; const here = new Set();
   for (const x of r.list) {
-    const k = keyOf(x), inStops = S.stops.some(s => keyOf(s) === k), inRev = S.review.some(y => y.cp === x.cp && norm(y.addr) === norm(x.addr));
+    const k = keyOf(x), inStops = S.stops.some(s => keyOf(s) === k || nearSame(x, s)), inRev = S.review.some(y => nearSame(x, y));
     if (x.confirmed && x.good) {
       if (inStops && !here.has(k)) { dup++; continue; }
       addOrMerge({ addr: x.addr, cp: x.cp, city: x.city || S.city, extra: x.extra, prio: x.prio || j.prio, thumb }, 'list'); here.add(k); add++; stats.added++;
@@ -340,7 +346,7 @@ async function camOpen(auto){
   camAuto = !!auto;
   getSched().catch(() => {});                                  // se va preparando el lector
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
   } catch { toast('No puedo abrir la cámara: usa «Fotos o vídeo de la galería»'); $('#photo').click(); return; }
   V.srcObject = stream; $('#cam').hidden = false; document.body.style.overflow = 'hidden';
   const tr = stream.getVideoTracks()[0], cap = tr.getCapabilities ? tr.getCapabilities() : {};
@@ -360,11 +366,30 @@ function guideRect(){
   const g = $('#guide').getBoundingClientRect(), v = V.getBoundingClientRect();
   return { x: (g.left - v.left + ox) / sc, y: (g.top - v.top + oy) / sc, w: g.width / sc, h: g.height / sc };
 }
-function grab(mode){
-  if (!V.videoWidth) return;
-  const r = guideRect(), { c, thumb } = rawCrop(V, r.x, r.y, r.w, r.h);
-  enqueue({ c, thumb, prio: camPrio, mode });
-  const f = $('#flash'); f.style.opacity = .6; setTimeout(() => f.style.opacity = 0, 80);
+/* nitidez de un fotograma (bordes de las letras): cuanto más alto, más enfocado y menos movido */
+function focusScore(src, r){
+  const c = focusScore.c || (focusScore.c = document.createElement('canvas')), w = 360, h = Math.max(1, Math.round(w * r.h / r.w));
+  c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data; let s = 0, n = 0;
+  for (let y = 1; y < h - 1; y += 2) for (let i = y * w + 1; i < y * w + w - 1; i += 2) {
+    const g = k => d[4*k] * .3 + d[4*k+1] * .59 + d[4*k+2] * .11;
+    const l = 4 * g(i) - g(i-1) - g(i+1) - g(i-w) - g(i+w); s += l * l; n++;
+  }
+  return s / n;
+}
+let grabbing = false;
+async function grab(mode){
+  if (!V.videoWidth || grabbing) return;
+  grabbing = true; const f = $('#flash'); f.style.opacity = .35;
+  const r = guideRect(); let best = null, bestS = -1; const t0 = performance.now();
+  while (performance.now() - t0 < 650) {
+    const sc = focusScore(V, r);
+    if (sc > bestS) { bestS = sc; best = rawCrop(V, r.x, r.y, r.w, r.h); }
+    await new Promise(res => setTimeout(res, 60));
+  }
+  f.style.opacity = 0; grabbing = false;
+  enqueue({ c: best.c, thumb: best.thumb, prio: camPrio, mode });
 }
 $('#camOpen').onclick = () => camOpen(false);
 $('#vidOpen').onclick = () => camOpen(true);
@@ -399,7 +424,7 @@ function autoLoop(src, rect, st){
 function setAuto(on, silent){
   camAuto = on; clearInterval(autoT);
   $('#cam').classList.toggle('auto', on);
-  $('#guide span').textContent = on ? '● VÍDEO · para 1 segundo con la etiqueta aquí' : 'Dirección del DESTINATARIO aquí'; $('#camMode').classList.toggle('act', on);
+  $('#guide span').textContent = on ? '● VÍDEO · para 1 segundo con la etiqueta aquí' : 'Destinatario aquí · móvil a 25-30 cm'; $('#camMode').classList.toggle('act', on);
   $('#camMode').textContent = on ? '● Automático (sin tocar)' : 'Pasar a automático';
   if (on) {
     const st = { stable: 0 };
@@ -428,6 +453,7 @@ async function fromVideo(file){
   }
   URL.revokeObjectURL(v.src); status(`Vídeo revisado: ${found} imágenes a leer`);
 }
+$('#photoNative').onchange = e => $('#photo').onchange(e);
 $('#photo').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   for (const f of files) {
@@ -451,6 +477,40 @@ async function geocode(q){
   GEO[k] = res; return res;
 }
 const qOf = s => [s.addr, s.cp, s.city].filter(Boolean).join(', ');
+function levD(a, b){ const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1)); return d[a.length][b.length]; }
+/* pueblo más repetido entre las paradas (para cuando el lector lo corta: «Sant Cugat alles») */
+function commonCity(){
+  const c = {}; for (const x of S.stops) if (x.city && x.cp && x.geo !== 'fail') c[x.city] = (c[x.city] || 0) + 1;
+  const best = Object.entries(c).sort((a, b) => b[1] - a[1])[0]; return best ? best[0] : (S.city || '');
+}
+/* letras que el lector suele confundir: rn↔m, cl↔d, li↔h, ii↔u, vv↔w, l↔i, 0↔o */
+const SWAPS = [['mn', 'rn'], ['m', 'r'], ['m', 'rn'], ['rn', 'm'], ['d', 'cl'], ['cl', 'd'], ['h', 'li'], ['u', 'ii'], ['w', 'vv'], ['i', 'l'], ['l', 'i'], ['nn', 'm'], ['m', 'nn']];
+function variants(name){
+  const out = new Set();
+  for (const [a, b] of SWAPS) { let i = -1; while ((i = name.indexOf(a, i + 1)) >= 0) out.add(name.slice(0, i) + b + name.slice(i + a.length)); }
+  return [...out].slice(0, 6);
+}
+async function suggest(s){
+  const m = s.addr.match(/^(.*?)[,\s]+(\d+[a-zA-Z]?)$/); const name = m ? m[1] : s.addr, num = m ? m[2] : '';
+  const city = commonCity(), tries = [];
+  // a) la misma dirección pero con el pueblo bueno o solo con el CP
+  if (city && norm(city) !== norm(s.city)) tries.push([s.addr, s.cp, city]);
+  if (s.cp) tries.push([s.addr, s.cp]);
+  // b) la calle con las letras que se suelen confundir
+  for (const v of variants(name)) tries.push([v + (num ? ' ' + num : ''), s.cp, s.cp ? '' : city]);
+  // c) quitando una palabra (la mal leída): «Avinguda Alcalde 63, 08174»
+  const words = name.split(' ');
+  for (let i = 1; i < words.length; i++) if (words[i].length >= 4) tries.push([[...words.slice(0, i), ...words.slice(i + 1)].join(' ') + (num ? ' ' + num : ''), s.cp, s.cp ? '' : city]);
+  for (const t of tries.slice(0, 12)) {
+    const g = await geocode(t.filter(Boolean).join(', ')); if (g.fail || !g.road) continue;
+    const pc = (g.pc || '').slice(0, 5);
+    if (s.cp && pc && pc.slice(0, 3) !== s.cp.slice(0, 3)) continue;   // otro pueblo: no vale
+    if (levD(bare(name), bare(g.road)) > Math.max(3, Math.round(bare(name).length * 0.3)) && !bare(g.road).includes(bare(name))) continue;
+    return { note: s.cp && pc && pc !== s.cp ? `el mapa la pone en el CP ${pc}` : '', addr: g.road + (num ? ' ' + num : ''), cp: s.cp || pc, city: city || s.city, lat: g.lat, lon: g.lon, exact: g.exact, road: g.road, pc: g.pc };
+  }
+  return null;
+}
 async function geocodeAll(){
   return geoRun || (geoRun = (async () => {
     try {
@@ -465,6 +525,7 @@ async function geocodeAll(){
           const street = s.addr.replace(/[,\s]*\d+.*$/, '');
           if (street && street !== s.addr) { g = await geocode([street, s.cp, s.city].filter(Boolean).join(', ')); if (!g.fail) g = { ...g, exact: false }; }
         }
+        if (g.fail) { s.sug = await suggest(s).catch(() => null); }
         if (g.fail) s.geo = 'fail'; else { s.lat = g.lat; s.lon = g.lon; s.geo = g.exact ? 'ok' : 'approx'; s.road = g.road || ''; s.pc = g.pc || ''; }
         validate(s); save();
       }
@@ -567,11 +628,11 @@ function badges(s){
   return (s.prio ? '<span class="badge b-prio">PRIORITARIO</span>' : '') +
     (s.locked ? '<span class="badge b-lock">🔒 fija</span>' : '') +
     (s.doubt ? '<span class="badge b-warn">⚠ REVISAR</span>' : '') +
-    (s.geo === 'fail' ? '<span class="badge b-warn">no está en el mapa</span>' : '') +
+
     (s.bultos > 1 ? `<span class="badge b-warn">📦 ${s.bultos} BULTOS</span>` : '') +
     ({ ok: '<span class="badge b-ok">entregado</span>', aus: '<span class="badge b-warn">ausente/incidencia</span>', rep: '<span class="badge b-norm">reprogramado</span>' }[s.status] || '');
 }
-const line = s => `<div class="addr">${esc(s.addr)}</div><div class="sub">${esc([s.cp, s.city].filter(Boolean).join(' '))}${s.extra ? ' · ' + esc(s.extra) : ''}</div>${s.doubt && s.why ? `<div style="color:var(--warn);font-size:14px;font-weight:700">⚠ ${esc(s.why)}</div>` : ''}`;
+const line = s => `<div class="addr">${esc(s.addr)}</div><div class="sub">${esc([s.cp, s.city].filter(Boolean).join(' '))}${s.extra ? ' · ' + esc(s.extra) : ''}</div>${s.doubt && s.why ? `<div style="color:var(--warn);font-size:14px;font-weight:700">⚠ ${esc(s.why)}${s.geo === 'fail' ? ' (seguramente mal leída)' : ''}</div>` : ''}${s.sug && s.geo === 'fail' ? `<div style="margin-top:6px;font-size:16px">¿Es <b>${esc(s.sug.addr)}, ${esc(s.sug.cp)}</b>?${s.sug.note ? ` <span style="color:var(--warn)">(${esc(s.sug.note)})</span>` : ''}</div><button class="g" data-a="sug" data-id="${s.id}" style="margin-top:6px;width:100%;padding:12px;font-size:17px;font-weight:800">✔ Sí, corregir</button>` : ''}`;
 
 function renderRoute(){
   const L = ordered(), n = L.length;
@@ -591,6 +652,9 @@ function renderRoute(){
 $('#routeList').onclick = e => {
   const b = e.target.closest('[data-a]'); if (!b) return;
   const id = b.dataset.id, i = S.route.indexOf(id), s = byId(id);
+  if (b.dataset.a === 'sug' && s.sug) { const g = s.sug;
+    Object.assign(s, { addr: g.addr, cp: g.cp, city: g.city, lat: g.lat, lon: g.lon, geo: g.exact ? 'ok' : 'approx', road: g.road, pc: g.pc, checked: true, doubt: false, why: '' }); delete s.sug;
+    save(); render(); return toast('✔ Corregida: ' + s.addr); }
   if (b.dataset.a === 'edit') return openEdit(s);
   if (b.dataset.a === 'up' && i > 0) [S.route[i-1], S.route[i]] = [S.route[i], S.route[i-1]];
   if (b.dataset.a === 'down' && i < S.route.length - 1) [S.route[i+1], S.route[i]] = [S.route[i], S.route[i+1]];
@@ -614,7 +678,7 @@ $('#eOk').onclick = () => {
   const s = editing; if (!s) return;
   const addr = $('#eAddr').value.trim(), cp = $('#eCp').value.trim(), city = $('#eCity').value.trim();
   if (!addr) return;
-  if (addr !== s.addr || cp !== s.cp || city !== s.city) { Object.assign(s, { addr, cp, city, lat: null, lon: null, geo: 'pending', doubt: false }); setTimeout(geocodeAll, 0); }
+  if (addr !== s.addr || cp !== s.cp || city !== s.city) { Object.assign(s, { addr, cp, city, lat: null, lon: null, geo: 'pending', doubt: false, sug: null }); setTimeout(geocodeAll, 0); }
   s.extra = $('#eExtra').value.trim(); s.bultos = Math.max(1, +$('#eBul').value || 1);
   s.checked = true; s.doubt = false; s.why = '';   // revisada por Ana
   const to = Math.min(S.route.length, Math.max(1, +$('#ePos').value || 1)) - 1;
