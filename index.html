@@ -66,6 +66,12 @@ nav button.on{color:var(--y);box-shadow:inset 0 3px 0 var(--y)}
 .prog{color:var(--y);font-weight:700}
 .modal{position:fixed;inset:0;background:#000c;display:none;align-items:center;justify-content:center;padding:20px;z-index:9}
 .modal.on{display:flex}
+#photoBox{position:fixed;inset:0;background:#000;z-index:20;display:none}#photoBox.on{display:block}
+#phWrap{position:absolute;inset:0 0 70px 0;overflow:auto;touch-action:pan-x pan-y pinch-zoom;cursor:zoom-in;display:flex}
+#phWrap.z{cursor:grab}#phImg{margin:auto;max-width:none;flex:none;display:block;user-select:none;-webkit-user-drag:none}
+#phBar{position:absolute;left:0;right:0;bottom:0;height:70px;display:flex;gap:8px;padding:8px;background:#111}
+#phBar button{flex:1;font-size:24px;font-weight:800;border:0;border-radius:10px;background:#333;color:#fff}#phBar #phClose{flex:2;background:var(--warn,#ffd400);color:#000;font-size:20px}
+#phTip{position:absolute;top:8px;left:0;right:0;text-align:center;color:#fff;font-size:13px;opacity:.8;pointer-events:none;text-shadow:0 0 4px #000}
 .modal .card{max-width:420px;width:100%;max-height:90vh;overflow:auto}
 .load.nx{border:3px solid var(--y)}
 #cam{position:fixed;inset:0;z-index:20;background:#000}
@@ -237,7 +243,9 @@ a{color:var(--y)}
   <label for="eBul">Bultos</label><input id="eBul" type="number" min="1" inputmode="numeric">
   <div class="row" style="margin-top:12px"><button class="g" id="eOk">Guardar</button><button id="eNo">Cancelar</button></div>
 </div></div>
-<div class="modal" id="photoBox"><div class="card"><img id="phImg" alt="Foto de la etiqueta" style="width:100%;border-radius:8px"><button class="big" id="phClose" style="margin-top:10px">Cerrar</button></div></div>
+<div id="photoBox"><div id="phWrap"><img id="phImg" alt="Foto de la etiqueta"></div>
+<div id="phBar"><button id="phOut" aria-label="Alejar">−</button><button id="phIn" aria-label="Acercar">+</button><button id="phClose">✕ Cerrar</button></div>
+<div id="phTip">Toca o rueda del ratón para ampliar · arrastra para moverte</div></div>
 <div class="modal" id="modal"><div class="card"><p id="mTxt" style="font-weight:700"></p><div class="row"><button class="r" id="mYes">Sí</button><button id="mCancel">Cancelar</button></div></div></div>
 
 <script src="ocr.js"></script>

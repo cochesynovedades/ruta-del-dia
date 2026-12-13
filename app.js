@@ -188,7 +188,7 @@ function renderReview(){
     </div>`).join('') : '';
 }
 $('#reviewBox').onclick = e => {
-  if (e.target.dataset.zoom) { $('#phImg').src = e.target.src; $('#photoBox').classList.add('on'); return; }
+  if (e.target.dataset.zoom) { viewPhoto(e.target.src); return; }
   const b = e.target.closest('button'); if (!b) return;
   const card = b.closest('.rv'), r = S.review.find(x => x.id === card.dataset.id); if (!r) return;
   card.querySelectorAll('input').forEach(i => r[i.dataset.f] = i.value.trim());
@@ -283,8 +283,8 @@ function area(){
   const m = (S.base.text || '').match(/\b\d{5}\b/); return m ? m[0].slice(0, 2) : (S.stops[0]?.cp || '').slice(0, 2);
 }
 function labelThumb(c, rc){
-  if (!rc) return null; const w = Math.min(700, rc.w), t = document.createElement('canvas'); t.width = w; t.height = Math.round(rc.h * w / rc.w);
-  t.getContext('2d').drawImage(c, rc.x, rc.y, rc.w, rc.h, 0, 0, t.width, t.height); return t.toDataURL('image/jpeg', 0.65);
+  if (!rc) return null; const w = Math.min(1400, rc.w), t = document.createElement('canvas'); t.width = w; t.height = Math.round(rc.h * w / rc.w);
+  t.getContext('2d').drawImage(c, rc.x, rc.y, rc.w, rc.h, 0, 0, t.width, t.height); return t.toDataURL('image/jpeg', 0.75);
 }
 function decide(r, j){
   const p = r.p, text = r.text || '', thumb = labelThumb(j.c, r.rect) || j.thumb, mode = j.mode;
@@ -704,7 +704,7 @@ $('#v-go').onclick = e => {
     const nx = ordered().find(s => s.status === 'pend');
     if (S.auto && nx) location.href = navUrl(nx);
   }
-  if (b.dataset.photo) { idb.get('thumbs', b.dataset.photo).then(t => { if (!t) return toast('Esta parada no tiene foto'); $('#phImg').src = t; $('#photoBox').classList.add('on'); }).catch(() => {}); }
+  if (b.dataset.photo) { idb.get('thumbs', b.dataset.photo).then(t => { if (!t) return toast('Esta parada no tiene foto'); viewPhoto(t); }).catch(() => {}); }
   if (b.dataset.undo) { byId(b.dataset.undo).status = 'pend'; save(); renderGo(); }
 };
 
@@ -798,6 +798,32 @@ $$('nav button').forEach(b => b.addEventListener('click', () => { S.view = b.dat
   if (S.stops.some(s => s.geo === 'pending')) geocodeAll();
 })();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+/* visor de la foto de la etiqueta: ampliar, mover, cerrar */
+const PH = { z: 1, fit: 1 };
+function phSet(z, cx, cy){
+  const W = $('#phWrap'), I = $('#phImg'), r = W.getBoundingClientRect();
+  cx = cx ?? r.width / 2; cy = cy ?? r.height / 2;
+  const fx = (W.scrollLeft + cx) / (I.offsetWidth || 1), fy = (W.scrollTop + cy) / (I.offsetHeight || 1);
+  PH.z = Math.max(1, Math.min(6, z));
+  I.style.width = Math.round(I.naturalWidth * PH.fit * PH.z) + 'px';
+  W.classList.toggle('z', PH.z > 1);
+  W.scrollLeft = fx * I.offsetWidth - cx; W.scrollTop = fy * I.offsetHeight - cy;
+}
+function viewPhoto(src){
+  const I = $('#phImg'); $('#photoBox').classList.add('on');
+  I.onload = () => { const r = $('#phWrap').getBoundingClientRect(); PH.fit = Math.min(r.width / I.naturalWidth, r.height / I.naturalHeight); phSet(1); };
+  I.src = src;
+}
+{ const W = $('#phWrap'); let drag = null, moved = false;
+  W.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') return; drag = { x: e.clientX, y: e.clientY, l: W.scrollLeft, t: W.scrollTop }; moved = false; });
+  W.addEventListener('pointermove', e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 5) moved = true; W.scrollLeft = drag.l - dx; W.scrollTop = drag.t - dy; });
+  addEventListener('pointerup', () => { drag = null; });
+  W.addEventListener('click', e => { if (moved) return; const r = W.getBoundingClientRect(); phSet(PH.z >= 3 ? 1 : PH.z * 2.5, e.clientX - r.left, e.clientY - r.top); });
+  W.addEventListener('wheel', e => { e.preventDefault(); const r = W.getBoundingClientRect(); phSet(PH.z * (e.deltaY < 0 ? 1.25 : 0.8), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+}
+$('#phIn').onclick = () => phSet(PH.z * 1.5);
+$('#phOut').onclick = () => phSet(PH.z / 1.5);
 $('#phClose').onclick = () => $('#photoBox').classList.remove('on');
+addEventListener('keydown', e => { if (e.key === 'Escape') $('#photoBox').classList.remove('on'); });
 }
 
