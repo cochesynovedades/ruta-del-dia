@@ -183,6 +183,9 @@ a{color:var(--y)}
     <label for="sMaps">App de mapas</label>
     <select id="sMaps"><option value="g">Google Maps</option><option value="w">Waze</option></select>
     <label><input type="checkbox" id="sAuto" style="width:auto"> Al marcar una parada, abrir sola la navegación a la siguiente</label>
+    <label for="sZone">Códigos postales de mi zona (opcional)</label><input id="sZone" placeholder="08221, 08222, 08224" inputmode="numeric">
+    <p class="tip">Si los pones, cualquier paquete con otro CP queda «a revisar» y no entra en la ruta.</p>
+    <label for="sKm">Distancia máxima a la base (km)</label><input id="sKm" type="number" min="1" inputmode="numeric" value="20">
     <label for="sTramo">Paradas por tramo en Google Maps</label>
     <select id="sTramo"><option value="10">10 (con la app de Google Maps)</option><option value="4">4 (si se abre en el navegador)</option></select>
     <button class="y big" id="sSave" style="margin-top:12px">Guardar</button>
@@ -225,6 +228,8 @@ a{color:var(--y)}
 </div>
 <div class="modal" id="edit"><div class="card">
   <h3 style="margin-top:0">Editar parada</h3>
+  <div id="eWhy" style="color:var(--warn);font-weight:700;margin-bottom:6px"></div>
+  <img id="eImg" hidden alt="Foto de la etiqueta" style="width:100%;border-radius:8px;margin-bottom:8px">
   <label for="ePos">Posición en la ruta</label><input id="ePos" type="number" min="1" inputmode="numeric">
   <label for="eAddr">Calle y número</label><input id="eAddr">
   <div class="row"><div><label for="eCp">CP</label><input id="eCp" inputmode="numeric"></div><div><label for="eCity">Población</label><input id="eCity"></div></div>
@@ -232,8 +237,10 @@ a{color:var(--y)}
   <label for="eBul">Bultos</label><input id="eBul" type="number" min="1" inputmode="numeric">
   <div class="row" style="margin-top:12px"><button class="g" id="eOk">Guardar</button><button id="eNo">Cancelar</button></div>
 </div></div>
+<div class="modal" id="photoBox"><div class="card"><img id="phImg" alt="Foto de la etiqueta" style="width:100%;border-radius:8px"><button class="big" id="phClose" style="margin-top:10px">Cerrar</button></div></div>
 <div class="modal" id="modal"><div class="card"><p id="mTxt" style="font-weight:700"></p><div class="row"><button class="r" id="mYes">Sí</button><button id="mCancel">Cancelar</button></div></div></div>
 
+<script src="ocr.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
