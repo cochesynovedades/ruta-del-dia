@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ruta del día">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Ruta del día</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--bg:#111;--card:#1d1d1d;--ink:#fff;--mut:#b9b9b9;--y:#ffd400;--prio:#ff3b30;--ok:#2ecc71;--warn:#ffd400;--line:#333}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;-webkit-text-size-adjust:100%}
+body{padding:env(safe-area-inset-top) 0 calc(84px + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--line)}
+header h1{font-size:20px;margin:0}
+header small{color:var(--mut)}
+main{padding:12px;max-width:720px;margin:0 auto}
+section{display:none}section.on{display:block}
+h2{font-size:22px;margin:6px 0 12px}
+h3{font-size:18px;margin:16px 0 8px}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px}
+label{display:block;font-weight:600;margin:10px 0 4px}
+input,textarea,select{width:100%;font-size:17px;padding:12px;border-radius:10px;border:2px solid #444;background:#000;color:#fff}
+textarea{min-height:110px}
+input:focus,textarea:focus,select:focus,button:focus-visible{outline:3px solid var(--y);outline-offset:1px}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:14px 16px;min-height:52px;cursor:pointer;background:#333;color:#fff}
+button.y{background:var(--y);color:#000}
+button.r{background:var(--prio);color:#fff}
+button.g{background:var(--ok);color:#000}
+button.s{min-height:44px;padding:8px 12px;font-size:15px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 0}
+.big{width:100%;font-size:20px;min-height:64px}
+.toggle{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.toggle button.act{outline:4px solid #fff}
+.badge{display:inline-block;font-size:13px;font-weight:800;padding:3px 8px;border-radius:999px;margin-right:4px;vertical-align:middle}
+.b-prio{background:var(--prio);color:#fff}.b-norm{background:#444;color:#fff}.b-warn{background:var(--warn);color:#000}.b-ok{background:var(--ok);color:#000}.b-lock{background:#fff;color:#000}
+.stop{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;background:var(--card);border-radius:12px;padding:10px;margin-bottom:8px;border-left:6px solid #444}
+.stop.p{border-left-color:var(--prio)}
+.stop.dz{box-shadow:inset 0 0 0 2px var(--warn)}
+.stop.done{opacity:.45}
+.num{font-size:26px;font-weight:900;min-width:52px;text-align:center}
+.num small{display:block;font-size:11px;color:var(--mut);font-weight:600}
+.addr{font-weight:700}.sub{color:var(--mut);font-size:14px}
+.ctl{display:flex;flex-direction:column;gap:4px}
+.ctl button{min-height:40px;padding:4px 10px;font-size:15px}
+.warnbox{background:var(--warn);color:#000;border-radius:10px;padding:10px;font-weight:600;margin:8px 0}
+.dz-in{border-color:var(--warn)!important;background:#2a2400}
+.cur{border:3px solid var(--y)}
+.cur .boxn{font-size:64px;font-weight:900;color:var(--y);line-height:1}
+.cur .addr{font-size:24px;margin:6px 0}
+.bar{height:14px;background:#333;border-radius:7px;overflow:hidden;margin:4px 0 10px}.bar i{display:block;height:100%}
+nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,1fr);background:#000;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{background:none;border-radius:0;min-height:70px;font-size:13px;color:var(--mut);padding:6px 2px}
+nav button b{display:block;font-size:20px}
+nav button.on{color:var(--y);box-shadow:inset 0 3px 0 var(--y)}
+.load{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;background:var(--card);border-radius:12px;padding:12px;margin-bottom:8px}
+.load .n{font-size:40px;font-weight:900;color:var(--y);min-width:70px;text-align:center}
+.load.done{opacity:.4}
+.ocrtxt{white-space:pre-wrap;font-size:13px;color:var(--mut);max-height:160px;overflow:auto;background:#000;padding:8px;border-radius:8px}
+.prog{color:var(--y);font-weight:700}
+.modal{position:fixed;inset:0;background:#000c;display:none;align-items:center;justify-content:center;padding:20px;z-index:9}
+.modal.on{display:flex}
+.modal .card{max-width:420px;width:100%;max-height:90vh;overflow:auto}
+.load.nx{border:3px solid var(--y)}
+#cam{position:fixed;inset:0;z-index:20;background:#000}
+#camV{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#guide{position:absolute;left:5%;width:90%;top:22%;height:36%;border:4px solid var(--y);border-radius:16px;box-shadow:0 0 0 2000px #0007;display:flex;align-items:flex-start;justify-content:center}
+#guide span{background:var(--y);color:#000;font-weight:800;font-size:14px;padding:3px 10px;border-radius:0 0 10px 10px}
+#cam.auto #guide{border-color:#2ecc71}
+#camTop{position:absolute;top:0;left:0;right:0;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;background:#000a;font-weight:700}
+#camCnt{font-size:18px}#camLast{font-size:15px;min-height:22px}
+#camLast.ok{color:#2ecc71}#camLast.rv{color:var(--y)}#camLast.skip{color:#b9b9b9}
+#camBar{position:absolute;left:0;right:0;bottom:0;padding:12px 14px calc(16px + env(safe-area-inset-bottom));background:#000a}
+#camBar .s{background:#222}#camPrio.act{background:var(--prio)}#camMode.act{background:#2ecc71;color:#000}
+#shot{flex:0 0 88px;width:88px;height:88px;min-height:88px;border-radius:50%;background:#fff;border:6px solid var(--y);margin:0 auto;padding:0}
+#shot:active{transform:scale(.92)}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+.rv{display:grid;grid-template-columns:110px 1fr;gap:10px;background:var(--card);border-radius:12px;padding:10px;margin-bottom:10px;border-left:6px solid var(--warn)}
+.rv img{width:110px;border-radius:8px;background:#000}
+.rv input{padding:8px;font-size:16px;margin-bottom:6px}
+.rv .w{color:var(--warn);font-size:13px;font-weight:600}
+details.card summary{cursor:pointer;min-height:30px}
+#loadHead{position:sticky;top:0;z-index:2;background:var(--bg);padding:6px 0}
+.tip{color:var(--mut);font-size:14px}
+a{color:var(--y)}
+#map{height:46vh;min-height:260px;border-radius:14px;overflow:hidden;background:#222}
+.pin{display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;font:800 14px system-ui;color:#fff;background:#2b6cff;border:3px solid #fff;box-shadow:0 1px 4px #0008}
+.pin.p{background:var(--prio)}.pin.d{background:#777;opacity:.7}.pin.c{background:var(--y);color:#000;width:44px;height:44px;font-size:17px}.pin.b{background:#000;font-size:16px}
+.leaflet-popup-content{font:15px system-ui;color:#000}
+</style>
+</head>
+<body>
+<header><h1>Ruta del día</h1><small id="hdr"></small></header>
+<main>
+
+<!-- 1. PAQUETES -->
+<section id="v-add" class="on">
+  <h2>1 · Paquetes</h2>
+  <button class="y big" id="camOpen" style="min-height:96px;font-size:24px">📷 Escanear paquetes</button>
+  <p class="tip">Cámara siempre abierta: encuadra la dirección del <b>destinatario</b> y toca. Se lee dentro del móvil mientras sigues con el siguiente paquete.</p>
+  <div class="card" id="scanInfo">
+    <div class="row" style="align-items:center"><div id="scanCnt" style="font-weight:700"></div></div>
+    <div id="ocrStatus" class="prog"></div>
+  </div>
+
+  <div id="reviewBox"></div>
+
+  <label class="card" style="display:block;cursor:pointer;margin-top:4px">
+    <b>🖼 Fotos o vídeo de la galería</b><div class="tip">Puedes elegir muchas fotos de golpe, o un vídeo pasando por los paquetes.</div>
+    <input type="file" id="photo" accept="image/*,video/*" multiple hidden>
+  </label>
+
+  <details class="card">
+    <summary><b>✎ Añadir a mano</b></summary>
+    <label for="mAddr">Calle y número</label><input id="mAddr" placeholder="C/ Major 12" autocomplete="off">
+    <div class="row"><div><label for="mCp">CP</label><input id="mCp" inputmode="numeric" placeholder="08..."></div><div><label for="mCity">Población</label><input id="mCity"></div></div>
+    <label for="mExtra">Piso / puerta / notas</label><input id="mExtra" placeholder="3º 2ª · dejar en portería">
+    <label for="mBul">Bultos</label><input id="mBul" type="number" min="1" value="1" inputmode="numeric">
+    <div class="toggle" id="mPrio"><button type="button" data-v="1">PRIORITARIO</button><button type="button" data-v="0" class="act">No prioritario</button></div>
+    <button class="y big" id="mAdd" style="margin-top:12px">Añadir parada</button>
+  </details>
+
+  <details class="card">
+    <summary><b>📋 Pegar texto</b></summary>
+    <textarea id="paste" placeholder="Texto copiado de una foto (iPhone: mantén pulsado el texto → Copiar) o una lista con una dirección por línea (pon ! delante de las prioritarias)"></textarea>
+    <div class="row" style="margin-top:8px"><button id="pLabel">Leer como etiqueta</button><button id="pLines">Una dirección por línea</button></div>
+  </details>
+  <p class="tip" id="cnt"></p>
+</section>
+
+<!-- 2. RUTA -->
+<section id="v-route">
+  <h2>2 · Ruta</h2>
+  <button class="y big" id="opt">Optimizar ruta</button>
+  <div id="geoStatus" class="prog" style="margin:8px 0"></div>
+  <p class="tip">Primero los prioritarios, luego el resto, siempre por cercanía. Usa ▲▼ para mover y 🔒 para fijar una parada en su sitio.</p>
+  <div id="routeList"></div>
+  <h3>Copia de seguridad</h3>
+  <div class="row"><button class="s" id="expCsv">Exportar CSV</button><button class="s" id="expJson">Exportar JSON</button><button class="s" id="impBtn">Importar</button></div>
+  <input type="file" id="impFile" accept=".json,.csv,.txt,text/*" hidden>
+</section>
+
+<!-- 3. CARGA -->
+<section id="v-load">
+  <h2>3 · Carga de la furgoneta</h2>
+  <div class="card tip">Carga en este orden: <b>la #1 va al fondo</b> y la última que metas será la primera parada. Escribe el número grande con rotulador en la cara que mire a la puerta.</div>
+  <div id="loadHead"></div>
+  <div id="loadList"></div>
+</section>
+
+<!-- 4. REPARTO -->
+<section id="v-go">
+  <h2>4 · Reparto</h2>
+  <div id="progress"></div>
+  <div class="row" style="margin-bottom:8px"><button class="s" id="mapTog">Ocultar mapa</button><button class="s" id="mapFit">Ver toda la ruta</button></div>
+  <div id="mapWrap"><div id="map"></div>
+    <p class="tip" id="mapNote">Número = caja. Rojo prioritario · amarillo la parada actual · gris hechas. Las líneas unen las paradas en orden (en recto, no por calles).</p></div>
+  <div id="current"></div>
+  <h3>Siguientes</h3>
+  <div id="nextList"></div>
+</section>
+
+<!-- AJUSTES -->
+<section id="v-set">
+  <h2>Ajustes</h2>
+  <div class="card">
+    <label for="sBase">Dirección de la base (unidad de reparto)</label><input id="sBase" placeholder="Calle, número, CP, población">
+    <div id="baseStatus" class="tip"></div>
+    <label><input type="checkbox" id="sBack" style="width:auto"> Volver a la base al terminar</label>
+    <label for="sCity">Población por defecto</label><input id="sCity" placeholder="Terrassa">
+    <label for="sMaps">App de mapas</label>
+    <select id="sMaps"><option value="g">Google Maps</option><option value="w">Waze</option></select>
+    <label><input type="checkbox" id="sAuto" style="width:auto"> Al marcar una parada, abrir sola la navegación a la siguiente</label>
+    <label for="sTramo">Paradas por tramo en Google Maps</label>
+    <select id="sTramo"><option value="10">10 (con la app de Google Maps)</option><option value="4">4 (si se abre en el navegador)</option></select>
+    <button class="y big" id="sSave" style="margin-top:12px">Guardar</button>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Nueva jornada</h3>
+    <p class="tip">Borra todas las paradas (la base y los ajustes se quedan). Exporta antes si quieres guardarla.</p>
+    <button class="r big" id="sClear">Borrar paradas</button>
+  </div>
+  <p class="tip">Las direcciones (sin nombres) se buscan en OpenStreetMap para colocarlas en el mapa. Los datos se quedan guardados solo en este móvil.</p>
+</section>
+</main>
+
+<nav>
+  <button data-v="add" class="on"><b>＋</b>Paquetes</button>
+  <button data-v="route"><b>⇅</b>Ruta</button>
+  <button data-v="load"><b>▣</b>Carga</button>
+  <button data-v="go"><b>➤</b>Reparto</button>
+  <button data-v="set"><b>⚙</b>Ajustes</button>
+</nav>
+
+<div id="cam" hidden>
+  <video id="camV" playsinline muted autoplay></video>
+  <div id="guide"><span>Dirección del DESTINATARIO aquí</span></div>
+  <div id="camTop"><div id="camCnt">0 añadidas</div><div id="camLast"></div></div>
+  <div id="camBar">
+    <div class="row" style="margin-bottom:10px">
+      <button id="camPrio" class="s">No prioritario</button>
+      <button id="camMode" class="s">Modo: toque</button>
+      <button id="camTorch" class="s" hidden>🔦</button>
+    </div>
+    <div class="row" style="align-items:center">
+      <button id="camClose" class="s" style="flex:0 0 auto">Hecho</button>
+      <button id="shot" aria-label="Capturar"></button>
+      <div style="flex:0 0 70px"></div>
+    </div>
+  </div>
+  <div id="flash"></div>
+</div>
+<div class="modal" id="edit"><div class="card">
+  <h3 style="margin-top:0">Editar parada</h3>
+  <label for="ePos">Posición en la ruta</label><input id="ePos" type="number" min="1" inputmode="numeric">
+  <label for="eAddr">Calle y número</label><input id="eAddr">
+  <div class="row"><div><label for="eCp">CP</label><input id="eCp" inputmode="numeric"></div><div><label for="eCity">Población</label><input id="eCity"></div></div>
+  <label for="eExtra">Piso / puerta / notas</label><input id="eExtra">
+  <label for="eBul">Bultos</label><input id="eBul" type="number" min="1" inputmode="numeric">
+  <div class="row" style="margin-top:12px"><button class="g" id="eOk">Guardar</button><button id="eNo">Cancelar</button></div>
+</div></div>
+<div class="modal" id="modal"><div class="card"><p id="mTxt" style="font-weight:700"></p><div class="row"><button class="r" id="mYes">Sí</button><button id="mCancel">Cancelar</button></div></div></div>
+
+<script src="app.js"></script>
+</body>
+</html>
