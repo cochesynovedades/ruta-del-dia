@@ -10,7 +10,46 @@ const blank = () => ({ base:{text:'',lat:null,lon:null}, back:false, city:'', ma
 let S, GEO;
 try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch { S = blank(); }
 try { GEO = JSON.parse(localStorage.getItem(GKEY)) || {}; } catch { GEO = {}; }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); localStorage.setItem(GKEY, JSON.stringify(GEO)); } catch {} };
+/* ---------- guardado a prueba de cierres ----------
+   1) localStorage en cada cambio (rápido, síncrono)
+   2) copia en IndexedDB (segunda copia, por si la primera falla o se llena)
+   3) si la memoria se llena, se recorta la caché del mapa, nunca la jornada */
+const idb = (() => {
+  let p;
+  const open = () => p || (p = new Promise((ok, ko) => {
+    const r = indexedDB.open('rutaDia', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('jobs'); r.result.createObjectStore('snap'); };
+    r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+  }));
+  const tx = (store, mode, fn) => open().then(db => new Promise((ok, ko) => {
+    const t = db.transaction(store, mode), s = t.objectStore(store), r = fn(s);
+    t.oncomplete = () => ok(r && r.result); t.onerror = () => ko(t.error);
+  }));
+  return {
+    get: (st, k) => tx(st, 'readonly', s => s.get(k)),
+    put: (st, k, v) => tx(st, 'readwrite', s => s.put(v, k)),
+    del: (st, k) => tx(st, 'readwrite', s => s.delete(k)),
+    all: st => tx(st, 'readonly', s => s.getAll()),
+    keys: st => tx(st, 'readonly', s => s.getAllKeys()),
+  };
+})();
+let snapT = null;
+function save(){
+  const data = JSON.stringify(S);
+  try { localStorage.setItem(KEY, data); }
+  catch {
+    GEO = {};                                    // memoria llena: fuera la caché del mapa
+    try { localStorage.removeItem(GKEY); localStorage.setItem(KEY, data); }
+    catch { S.review.forEach(r => r.thumb = ''); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }
+  }
+  try { localStorage.setItem(GKEY, JSON.stringify(GEO)); } catch { GEO = {}; }
+  clearTimeout(snapT); snapT = setTimeout(() => idb.put('snap', 'cur', { t: Date.now(), S: JSON.parse(data) }).catch(() => {}), 400);
+}
+/* copia de la jornada antes de algo que la cambia mucho (borrar, importar, reoptimizar) */
+const keepPrev = () => idb.put('snap', 'prev', { t: Date.now(), S: JSON.parse(JSON.stringify(S)) }).catch(() => {});
+try { navigator.storage?.persist?.(); } catch {}   // pide al navegador que no borre los datos
+addEventListener('pagehide', () => save());
+document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const byId = id => S.stops.find(s => s.id === id);
 const ordered = () => { syncRoute(); return S.route.map(byId).filter(Boolean); };
@@ -34,7 +73,7 @@ let mCb = null;
 function ask(txt, cb){ $('#mTxt').textContent = txt; mCb = cb; $('#modal').classList.add('on'); }
 $('#mYes').onclick = () => { $('#modal').classList.remove('on'); mCb && mCb(); };
 $('#mCancel').onclick = () => $('#modal').classList.remove('on');
-function toast(t){ $('#hdr').textContent = t; clearTimeout(toast.t); toast.t = setTimeout(() => $('#hdr').textContent = counts(), 3000); }
+function toast(t, ms = 3000){ $('#hdr').textContent = t; clearTimeout(toast.t); toast.t = setTimeout(() => $('#hdr').textContent = counts(), ms); }
 function counts(){ const n = S.stops.length, p = S.stops.filter(s => s.prio).length; return n ? `${n} paradas · ${p} prioritarias` : ''; }
 
 /* ---------- toggles prioridad ---------- */
@@ -201,13 +240,30 @@ function enhance(src, sx, sy, sw, sh){
 }
 function thumbOf(c){ const w = 420, t = document.createElement('canvas'); t.width = w; t.height = Math.round(c.height * w / c.width); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height); return t.toDataURL('image/jpeg', 0.6); }
 
-function enqueue(job){ jobs.push(job); scanInfo(); pump(); }
+/* cada foto se guarda en el móvil hasta que se ha leído: si la app se cierra, se sigue al volver */
+function enqueue(job){
+  job.id = job.id || uid();
+  job.saved = job.saved || new Promise(ok => job.c.toBlob(b => idb.put('jobs', job.id, { id: job.id, b, thumb: job.thumb, prio: job.prio, mode: job.mode, t: Date.now() }).then(ok, ok), 'image/jpeg', 0.9));
+  jobs.push(job); scanInfo(); pump();
+}
+async function resumeJobs(){
+  let saved = []; try { saved = await idb.all('jobs'); } catch { return 0; }
+  saved.sort((a, b) => a.t - b.t);
+  for (const s of saved) {
+    try {
+      const bmp = await createImageBitmap(s.b), c = document.createElement('canvas');
+      c.width = bmp.width; c.height = bmp.height; c.getContext('2d').drawImage(bmp, 0, 0);
+      enqueue({ id: s.id, c, thumb: s.thumb, prio: s.prio, mode: s.mode, saved: Promise.resolve() });
+    } catch { idb.del('jobs', s.id).catch(() => {}); }
+  }
+  return saved.length;
+}
 async function pump(){
   try { await getSched(); } catch { status('No he podido cargar el lector. ¿Hay conexión? La primera vez necesita internet.'); return; }
   while (busy < nWorkers && jobs.length) {
     const j = jobs.shift(); busy++; scanInfo();
     sched.addJob('recognize', j.c).then(({ data }) => decide(data.text, data.confidence, j.thumb, j.prio, j.mode))
-      .catch(() => {}).finally(() => { busy--; scanInfo(); if (!jobs.length && !busy) status(''); pump(); });
+      .catch(() => {}).finally(async () => { await j.saved; idb.del('jobs', j.id).catch(() => {}); busy--; scanInfo(); if (!jobs.length && !busy) status(''); pump(); });
   }
   if (jobs.length || busy) status(`Leyendo etiquetas… quedan ${jobs.length + busy}`);
 }
@@ -423,8 +479,8 @@ async function optimize(){
   $('#opt').disabled = false; const msg = $('#geoStatus').textContent; render(); $('#geoStatus').textContent = msg;
 }
 $('#opt').onclick = () => S.stops.some(s => s.loaded)
-  ? ask('Ya has marcado cajas como cargadas. Si reoptimizas, los números de caja cambian y tendrás que rotular de nuevo. ¿Seguir?', () => { S.stops.forEach(s => s.loaded = false); optimize(); })
-  : optimize();
+  ? ask('Ya has marcado cajas como cargadas. Si reoptimizas, los números de caja cambian y tendrás que rotular de nuevo. ¿Seguir?', () => { keepPrev(); S.stops.forEach(s => s.loaded = false); optimize(); })
+  : (keepPrev(), optimize());
 
 /* ---------- mapas ---------- */
 const dest = s => [s.addr, s.cp, s.city].filter(Boolean).join(', ');
@@ -620,7 +676,7 @@ $('#impFile').onchange = async e => {
   try {
     const j = JSON.parse(t);
     if (!Array.isArray(j.stops)) throw 0;
-    ask(`¿Cargar ${j.stops.length} paradas? Sustituye la jornada actual.`, () => { S = Object.assign(blank(), j); save(); render(); toast('Jornada importada'); });
+    ask(`¿Cargar ${j.stops.length} paradas? Sustituye la jornada actual.`, () => { keepPrev(); S = Object.assign(blank(), j); if (!Array.isArray(S.review)) S.review = []; save(); render(); toast('Jornada importada'); });
   } catch {
     const rows = t.replace(/^﻿/, '').split(/\r?\n/).filter(Boolean), sep = rows[0]?.includes(';') ? ';' : ',';
     const cells = r => (r.match(new RegExp(`("([^"]|"")*"|[^${sep}]*)(${sep}|$)`, 'g')) || []).map(c => c.replace(new RegExp(sep + '$'), '').replace(/^"|"$/g, '').replace(/""/g, '"'));
@@ -645,8 +701,44 @@ $('#sSave').onclick = () => {
   if (!$('#mCity').value) $('#mCity').value = S.city;
   save(); loadSet(); render(); toast('Guardado');
 };
-$('#sClear').onclick = () => ask('¿Borrar todas las paradas de hoy?', () => { S.stops = []; S.route = []; save(); render(); toast('Jornada nueva'); });
+$('#sClear').onclick = () => ask('¿Borrar todas las paradas de hoy? (Se guarda una copia por si te equivocas)', () => {
+  keepPrev(); S.stops = []; S.route = []; S.review = []; jobs = [];
+  idb.keys('jobs').then(ks => ks.forEach(k => idb.del('jobs', k))).catch(() => {});
+  save(); render(); prevInfo(); toast('Jornada nueva');
+});
+/* recuperar la jornada anterior (antes del último borrado, importación u optimización) */
+async function prevInfo(){
+  const p = await idb.get('snap', 'prev').catch(() => null);
+  const b = $('#sPrev'); if (!b) return;
+  b.hidden = !p?.S?.stops?.length;
+  if (p) b.textContent = `↶ Recuperar jornada anterior (${p.S.stops.length} paradas, ${new Date(p.t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })})`;
+}
+$('#sPrev').onclick = async () => {
+  const p = await idb.get('snap', 'prev').catch(() => null); if (!p) return;
+  ask(`¿Recuperar la jornada de las ${new Date(p.t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} con ${p.S.stops.length} paradas? La actual se guarda como copia.`, async () => {
+    const cur = JSON.parse(JSON.stringify(S));
+    S = Object.assign(blank(), p.S); if (!Array.isArray(S.review)) S.review = [];
+    await idb.put('snap', 'prev', { t: Date.now(), S: cur }).catch(() => {});
+    save(); loadSet(); render(); prevInfo(); toast('Jornada recuperada');
+  });
+};
 
-loadSet(); render();
+/* ---------- arranque: recuperar y seguir donde lo dejaste ---------- */
+const VIEWS = ['add', 'route', 'load', 'go', 'set'];
+$$('nav button').forEach(b => b.addEventListener('click', () => { S.view = b.dataset.v; save(); }));
+(async () => {
+  let recovered = false;
+  // si la copia principal se perdió (o está vacía) y la de respaldo tiene datos, se recupera sola
+  if (!S.stops.length) {
+    const c = await idb.get('snap', 'cur').catch(() => null);
+    if (c?.S?.stops?.length) { S = Object.assign(blank(), c.S); if (!Array.isArray(S.review)) S.review = []; save(); recovered = true; }
+  }
+  loadSet(); show(VIEWS.includes(S.view) ? S.view : 'add'); prevInfo();
+  const n = await resumeJobs();
+  const done = S.stops.filter(s => s.status !== 'pend').length;
+  const msg = [recovered ? 'Recuperada de la copia de seguridad' : '', S.stops.length ? `Jornada guardada: ${S.stops.length} paradas` + (done ? `, ${done} hechas` : '') : '', n ? `retomo ${n} foto(s) que faltaban por leer` : ''].filter(Boolean).join(' · ');
+  if (msg && (recovered || done || n || S.view !== 'add')) toast('✔ ' + msg, 7000);
+  if (S.stops.some(s => s.geo === 'pending')) geocodeAll();
+})();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
