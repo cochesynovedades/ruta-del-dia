@@ -1,6 +1,6 @@
 /* Ruta del día — app de reparto (todo se guarda en el móvil) */
 {
-const VER = '13-12 10:46';   // la cambia publicar.sh
+const VER = '13-12 11:15';   // la cambia publicar.sh
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -227,6 +227,7 @@ function getSched(){
 }
 function status(t){ $('#ocrStatus').textContent = t; }
 function scanInfo(){
+  try { confirmLeft(); } catch {}
   const pend = jobs.length + busy;
   const t = `${S.stops.length} paradas · ${S.review.length} por revisar` + (pend ? ` · leyendo ${pend}…` : '');
   $('#scanCnt').textContent = t; $('#camCnt').textContent = `${stats.added} añadidas · ${S.review.length} a revisar` + (pend ? ` · leyendo ${pend}` : '');
@@ -315,6 +316,7 @@ function decide(r, j){
   if (r.list) return decideList(r, j, thumb);
   const isPrio = j.prio || OCR.PRIO_RE.test(text);
   if (mode === 'auto' && !(p.addr && p.cp)) { stats.skip++; return feedback('skip', 'Nada claro en esa imagen'); }
+  if (mode === 'tap' && S.confirm !== false && stream) return confirmShow({ p, isPrio, thumb, raw: text, ok: p.good && r.confirmed, warn: [...p.warn, ...(r.conf < 62 ? ['Lectura poco clara: mira la foto.'] : [])] });
   if (p.good && r.confirmed) {   // dos lecturas iguales y sin avisos
     const res = addOrMerge({ addr: p.addr, cp: p.cp, city: p.city, extra: p.extra, prio: isPrio, thumb }, mode);
     if (res?.st === 'skip') return feedback('skip', 'Ya estaba: ' + p.addr);
@@ -325,6 +327,43 @@ function decide(r, j){
   toReview(p, text, thumb, isPrio, r.conf < 62);
   feedback('rv', '⚠ A revisar: ' + (p.addr || 'sin calle'));
 }
+/* ---------- revisar cada foto antes de seguir ----------
+   Lo leído se guarda también en «Por revisar» hasta que pulsas Siguiente o Descartar: si la app se cierra, no se pierde. */
+const CQ = []; let cCur = null, cPrio = false;
+function confirmShow(it){
+  it.rid = uid();
+  S.review.push({ id: it.rid, addr: it.p.addr, cp: it.p.cp, city: it.p.city || S.city, extra: it.p.extra, prio: it.isPrio, warn: it.warn, thumb: it.thumb, raw: it.raw });
+  save(); renderReview();
+  CQ.push(it); feedback(it.ok ? 'ok' : 'rv', (it.ok ? '✔ ' : '⚠ ') + (it.p.addr || 'sin calle') + ' · revísala');
+  if (!cCur) confirmNext();
+}
+function paintPrio(){ $('#cPrio').classList.toggle('act', cPrio); $('#cPrio').textContent = cPrio ? 'PRIORITARIO' : 'No prioritario'; }
+function confirmNext(){
+  cCur = CQ.shift() || null;
+  if (!cCur) { $('#conf').hidden = true; return; }
+  const p = cCur.p;
+  $('#cImg').hidden = !cCur.thumb; if (cCur.thumb) $('#cImg').src = cCur.thumb;
+  $('#cHead').className = cCur.ok ? 'ok' : 'rv';
+  $('#cHead').textContent = cCur.ok ? '✔ Leída bien. Compárala con la foto.' : '⚠ ' + (cCur.warn.join(' ') || 'Revisa los datos con la foto.');
+  $('#cAddr').value = p.addr || ''; $('#cCp').value = p.cp || ''; $('#cCity').value = p.city || S.city || ''; $('#cExtra').value = p.extra || '';
+  cPrio = !!cCur.isPrio; paintPrio(); confirmLeft();
+  $('#conf').hidden = false;
+}
+function confirmLeft(){ if (!cCur) return; const n = CQ.length, l = jobs.length + busy; $('#cLeft').textContent = n ? `+${n} más esperando` : l ? 'Leyendo la siguiente…' : ''; }
+function confirmDone(){ S.review = S.review.filter(x => x.id !== cCur.rid); save(); renderReview(); confirmNext(); }
+$('#cPrio').onclick = () => { cPrio = !cPrio; paintPrio(); };
+$('#cImg').onclick = () => viewPhoto($('#cImg').src);
+$('#cNo').onclick = () => { if (cCur) { feedback('skip', 'Descartada: repite la foto'); confirmDone(); } };
+$('#cOk').onclick = () => {
+  if (!cCur) return;
+  const addr = $('#cAddr').value.trim(), cp = $('#cCp').value.trim();
+  if (!addr) return toast('Falta la calle y el número');
+  if (!/^\d{5}$/.test(cp)) return toast('El CP tiene que tener 5 cifras');
+  const res = addOrMerge({ addr, cp, city: $('#cCity').value.trim(), extra: $('#cExtra').value.trim(), prio: cPrio, thumb: cCur.thumb }, 'tap');
+  stats.added++; beep(880);
+  feedback('ok', (res?.st === 'merge' ? '+1 bulto · ' : '✔ ') + addr);
+  confirmDone();
+};
 function feedback(kind, txt){
   const el = $('#camLast'); el.className = kind;
   if (kind !== 'skip' || !camAuto) { feedback.h = [txt, ...(feedback.h || [])].slice(0, 3); }
@@ -356,6 +395,7 @@ async function camOpen(auto){
 }
 function camClose(){
   setAuto(false, true);
+  CQ.length = 0; cCur = null; $('#conf').hidden = true;   // lo que quedaba sin revisar sigue en «Por revisar»
   stream?.getTracks().forEach(t => t.stop()); stream = null;
   $('#cam').hidden = true; document.body.style.overflow = ''; render();
 }
@@ -473,7 +513,7 @@ async function geocode(q){
   const r = await fetch(u, { headers: { 'Accept-Language': 'es' } });
   if (!r.ok) throw new Error('geo ' + r.status);
   const j = await r.json(); await sleep(1100);
-  const ad = j[0]?.address || {}, res = j[0] ? { lat: +j[0].lat, lon: +j[0].lon, exact: !!ad.house_number, road: ad.road || ad.pedestrian || ad.footway || '', pc: ad.postcode || '' } : { fail: true };
+  const ad = j[0]?.address || {}, res = j[0] ? { lat: +j[0].lat, lon: +j[0].lon, exact: !!ad.house_number, road: ad.road || ad.pedestrian || ad.footway || '', pc: ad.postcode || '', town: ad.city || ad.town || ad.village || ad.municipality || '' } : { fail: true };
   GEO[k] = res; return res;
 }
 const qOf = s => [s.addr, s.cp, s.city].filter(Boolean).join(', ');
@@ -491,9 +531,42 @@ function variants(name){
   for (const [a, b] of SWAPS) { let i = -1; while ((i = name.indexOf(a, i + 1)) >= 0) out.add(name.slice(0, i) + b + name.slice(i + a.length)); }
   return [...out].slice(0, 6);
 }
+/* ---------- CartoCiudad: callejero oficial de España (IGN), con número de portal ----------
+   Tolera erratas, pero a veces propone OTRA calle: solo se acepta sola si coinciden nombre, número y CP. */
+const TYPE_RE = /^(c\/|cl\.?|calle|carrer|avinguda|avenida|avda\.?|av\.|passeig|paseo|pg\.?|plaza|pla[cç]a|pl\.|rambla|ronda|cam[ií]|camino|carretera|ctra\.?|travessera|traves[ií]a|passatge|pasaje|via|v[ií]a)\s+/i;
+const plainName = t => String(t || '').split(',')[0].replace(/\s*\d.*$/, '').replace(TYPE_RE, '').replace(/\b[ld]["'’]\s*/ig, '').trim();
+const nameKey = t => norm(plainName(t));
+const numOf = a => ((String(a || '').match(/(\d+)\s*[a-zA-Z]?\s*$/) || [])[1] || '');
+const sameTown = (a, b) => { a = norm(a); b = norm(b); if (!a || !b) return true; const n = Math.min(6, a.length, b.length); return a.slice(0, n) === b.slice(0, n); };
+async function carto(s){
+  const q = [plainName(s.addr) + (numOf(s.addr) ? ' ' + numOf(s.addr) : ''), s.city || commonCity() || s.cp].filter(Boolean).join(', ');
+  const k = 'cc:' + q.toLowerCase(); if (GEO[k]) return GEO[k];
+  const r = await fetch('https://www.cartociudad.es/geocoder/api/geocoder/candidates?limit=6&q=' + encodeURIComponent(q));
+  if (!r.ok) return [];
+  const list = (await r.json() || []).filter(x => x.type === 'portal' && x.lat && x.lng);
+  GEO[k] = list; return list;
+}
+const prettyCarto = (x, s) => { const t = (s.addr.match(TYPE_RE) || [''])[0];
+  const n = plainName(x.address).replace(/"/g, "'").toLowerCase().replace(/(^|[\s'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).replace(/\b(De|Del|La|Les|Els|El|I)\b/g, w => w.toLowerCase());
+  const lart = /\bl["'’]/i.test(x.address) ? "l'" : '';
+  return (t || '') + (lart && !/^l'/i.test(n) ? 'de ' + lart : '') + n; };
 async function suggest(s){
+  // a) CartoCiudad: misma numeración y CP de la zona, nombre casi igual (una o dos letras)
+  try {
+    const num = numOf(s.addr), key = nameKey(s.addr);
+    for (const x of await carto(s)) {
+      if (String(x.portalNumber) !== num) continue;
+      if (!sameTown(s.city, x.muni)) continue;
+      if (s.cp && x.postalCode && x.postalCode.slice(0, 3) !== s.cp.slice(0, 3)) continue;
+      const d = levD(key, nameKey(x.address)); if (d > Math.max(1, Math.round(key.length * 0.2))) continue;
+      return { note: s.cp && x.postalCode !== s.cp ? `el callejero la pone en el CP ${x.postalCode}` : '', addr: prettyCarto(x, s) + ' ' + num, cp: s.cp || x.postalCode, city: x.muni || s.city, lat: +x.lat, lon: +x.lng, exact: true, road: plainName(x.address), pc: x.postalCode };
+    }
+  } catch {}
+  return suggestOSM(s);
+}
+async function suggestOSM(s){
   const m = s.addr.match(/^(.*?)[,\s]+(\d+[a-zA-Z]?)$/); const name = m ? m[1] : s.addr, num = m ? m[2] : '';
-  const city = commonCity(), tries = [];
+  const cc = commonCity(), city = !s.city || sameTown(s.city, cc) ? cc : s.city, tries = [];
   // a) la misma dirección pero con el pueblo bueno o solo con el CP
   if (city && norm(city) !== norm(s.city)) tries.push([s.addr, s.cp, city]);
   if (s.cp) tries.push([s.addr, s.cp]);
@@ -506,8 +579,9 @@ async function suggest(s){
     const g = await geocode(t.filter(Boolean).join(', ')); if (g.fail || !g.road) continue;
     const pc = (g.pc || '').slice(0, 5);
     if (s.cp && pc && pc.slice(0, 3) !== s.cp.slice(0, 3)) continue;   // otro pueblo: no vale
+    if (s.city && g.town && !sameTown(s.city, g.town)) continue;
     if (levD(bare(name), bare(g.road)) > Math.max(3, Math.round(bare(name).length * 0.3)) && !bare(g.road).includes(bare(name))) continue;
-    return { note: s.cp && pc && pc !== s.cp ? `el mapa la pone en el CP ${pc}` : '', addr: g.road + (num ? ' ' + num : ''), cp: s.cp || pc, city: city || s.city, lat: g.lat, lon: g.lon, exact: g.exact, road: g.road, pc: g.pc };
+    return { note: s.cp && pc && pc !== s.cp ? `el mapa la pone en el CP ${pc}` : '', addr: g.road + (num ? ' ' + num : ''), cp: s.cp || pc, city: g.town || city || s.city, lat: g.lat, lon: g.lon, exact: g.exact, road: g.road, pc: g.pc };
   }
   return null;
 }
@@ -520,7 +594,14 @@ async function geocodeAll(){
       let s;
       while ((s = S.stops.find(x => x.geo === 'pending'))) {
         geoInfo();
-        let g = await geocode(qOf(s));
+        // 1.º callejero oficial: solo si coinciden calle, número y CP exactamente
+        let g = { fail: true };
+        try { const num = numOf(s.addr), key = nameKey(s.addr);
+          const x = (await carto(s)).find(x => String(x.portalNumber) === num && nameKey(x.address) === key && (!s.cp || x.postalCode === s.cp) && sameTown(s.city, x.muni));
+          if (x) g = { lat: +x.lat, lon: +x.lng, exact: true, road: plainName(x.address), pc: x.postalCode };
+        } catch {}
+        // 2.º OpenStreetMap
+        if (g.fail) g = await geocode(qOf(s));
         if (g.fail) {   // sin número: al menos situarla en su calle
           const street = s.addr.replace(/[,\s]*\d+.*$/, '');
           if (street && street !== s.addr) { g = await geocode([street, s.cp, s.city].filter(Boolean).join(', ')); if (!g.fail) g = { ...g, exact: false }; }
@@ -540,11 +621,13 @@ const bare = t => norm(String(t || '').replace(/\d.*$/, '').replace(/^(c\/|cl\.?
 function similar(a, b){ a = bare(a); b = bare(b); if (!a || !b) return true; if (a.includes(b) || b.includes(a)) return true;
   const m = Math.max(a.length, b.length); let same = 0; for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] === b[i]) same++; return same / m > 0.7; }
 function validate(s){
-  if (s.checked) { s.why = ''; return; }   // ya la revisaste tú
+  if (s.checked) {   // ya la revisaste tú: solo queda el aviso de que no está en el mapa
+    s.why = s.geo === 'fail' ? 'sigue sin aparecer en el mapa: no sale en el mapa y va al final de la ruta. Revisa calle y número' : ''; s.doubt = s.geo === 'fail'; return;
+  }
   const why = [];
   const zone = (S.zone || '').match(/\d{5}/g);
   if (zone && s.cp && !zone.includes(s.cp)) why.push('CP fuera de tu zona');
-  if (s.geo === 'fail') why.push('no existe en el mapa');
+  if (s.geo === 'fail') why.push('no la encuentro en el mapa');
   if (s.geo !== 'fail' && s.pc && s.cp && s.pc.slice(0, 5) !== s.cp) why.push(`el mapa dice CP ${s.pc}`);
   if (s.geo !== 'fail' && s.road && !similar(s.addr, s.road)) why.push(`el mapa la sitúa en «${s.road}»`);
   if (s.lat != null && S.base.lat != null) { const km = dist(S.base, s); if (km > (+S.maxKm || 20)) why.push(`a ${Math.round(km)} km de la base`); }
@@ -632,7 +715,7 @@ function badges(s){
     (s.bultos > 1 ? `<span class="badge b-warn">📦 ${s.bultos} BULTOS</span>` : '') +
     ({ ok: '<span class="badge b-ok">entregado</span>', aus: '<span class="badge b-warn">ausente/incidencia</span>', rep: '<span class="badge b-norm">reprogramado</span>' }[s.status] || '');
 }
-const line = s => `<div class="addr">${esc(s.addr)}</div><div class="sub">${esc([s.cp, s.city].filter(Boolean).join(' '))}${s.extra ? ' · ' + esc(s.extra) : ''}</div>${s.doubt && s.why ? `<div style="color:var(--warn);font-size:14px;font-weight:700">⚠ ${esc(s.why)}${s.geo === 'fail' ? ' (seguramente mal leída)' : ''}</div>` : ''}${s.sug && s.geo === 'fail' ? `<div style="margin-top:6px;font-size:16px">¿Es <b>${esc(s.sug.addr)}, ${esc(s.sug.cp)}</b>?${s.sug.note ? ` <span style="color:var(--warn)">(${esc(s.sug.note)})</span>` : ''}</div><button class="g" data-a="sug" data-id="${s.id}" style="margin-top:6px;width:100%;padding:12px;font-size:17px;font-weight:800">✔ Sí, corregir</button>` : ''}`;
+const line = s => `<div class="addr">${esc(s.addr)}</div>${s.geo === 'pending' ? '<div class="sub">⏳ buscándola en el mapa…</div>' : ''}<div class="sub">${esc([s.cp, s.city].filter(Boolean).join(' '))}${s.extra ? ' · ' + esc(s.extra) : ''}</div>${s.doubt && s.why ? `<div style="color:var(--warn);font-size:14px;font-weight:700">⚠ ${esc(s.why)}${s.geo === 'fail' && !s.checked ? ' (seguramente mal leída)' : ''}</div>` : ''}${s.sug && s.geo === 'fail' ? `<div style="margin-top:6px;font-size:16px">¿Es <b>${esc(s.sug.addr)}, ${esc(s.sug.cp)} ${esc(s.sug.city || '')}</b>?${s.sug.note ? ` <span style="color:var(--warn)">(${esc(s.sug.note)})</span>` : ''}</div><button class="g" data-a="sug" data-id="${s.id}" style="margin-top:6px;width:100%;padding:12px;font-size:17px;font-weight:800">✔ Sí, corregir</button>` : ''}`;
 
 function renderRoute(){
   const L = ordered(), n = L.length;
@@ -831,13 +914,13 @@ $('#impFile').onchange = async e => {
 
 /* ---------- ajustes ---------- */
 function loadSet(){
-  $('#sBase').value = S.base.text; $('#sBack').checked = S.back; $('#sCity').value = S.city; $('#sMaps').value = S.maps; $('#sAuto').checked = S.auto !== false; $('#sTramo').value = String(S.tramo || 10); $('#sZone').value = S.zone || ''; $('#sKm').value = S.maxKm || 20;
+  $('#sBase').value = S.base.text; $('#sBack').checked = S.back; $('#sCity').value = S.city; $('#sMaps').value = S.maps; $('#sAuto').checked = S.auto !== false; $('#sConfirm').checked = S.confirm !== false; $('#sTramo').value = String(S.tramo || 10); $('#sZone').value = S.zone || ''; $('#sKm').value = S.maxKm || 20;
   $('#baseStatus').textContent = S.base.text ? (S.base.lat != null ? '✔ Base situada en el mapa' : 'Se situará al optimizar') : 'Sin base: la ruta empezará por la parada más cercana a la primera.';
 }
 $('#sSave').onclick = () => {
   const t = $('#sBase').value.trim();
   if (t !== S.base.text) S.base = { text: t, lat: null, lon: null };
-  S.back = $('#sBack').checked; S.city = $('#sCity').value.trim(); S.maps = $('#sMaps').value; S.auto = $('#sAuto').checked; S.tramo = +$('#sTramo').value; S.zone = $('#sZone').value.trim(); S.maxKm = +$('#sKm').value || 20; S.stops.forEach(validate);
+  S.back = $('#sBack').checked; S.city = $('#sCity').value.trim(); S.maps = $('#sMaps').value; S.auto = $('#sAuto').checked; S.confirm = $('#sConfirm').checked; S.tramo = +$('#sTramo').value; S.zone = $('#sZone').value.trim(); S.maxKm = +$('#sKm').value || 20; S.stops.forEach(validate);
   if (!$('#mCity').value) $('#mCity').value = S.city;
   save(); loadSet(); render(); toast('Guardado');
 };

@@ -90,6 +90,14 @@ nav button.on{color:var(--y);box-shadow:inset 0 3px 0 var(--y)}
 #camBar .s{background:#222}#camPrio.act{background:var(--prio)}#camMode.act{background:#2ecc71;color:#000}
 #shot{flex:0 0 88px;width:88px;height:88px;min-height:88px;border-radius:50%;background:#fff;border:6px solid var(--y);margin:0 auto;padding:0}
 #shot:active{transform:scale(.92)}
+#conf{position:absolute;inset:0;z-index:6;background:#000;overflow:auto;padding:calc(12px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px}
+#conf[hidden]{display:none}
+#cHead{font-size:18px;font-weight:800;line-height:1.3}#cHead.ok{color:#2ecc71}#cHead.rv{color:var(--y)}
+#cImg{width:100%;max-height:32vh;object-fit:contain;border-radius:8px;background:#222;cursor:zoom-in}
+#conf input{font-size:19px}
+#cOk{flex:1;background:#2ecc71;color:#000;font-size:22px;font-weight:900;border:0;border-radius:12px;padding:18px}
+#cPrio.act{background:#e74c3c;color:#fff}
+#photoBox{z-index:40 !important}
 #flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
 .rv{display:grid;grid-template-columns:110px 1fr;gap:10px;background:var(--card);border-radius:12px;padding:10px;margin-bottom:10px;border-left:6px solid var(--warn)}
 .rv img{width:110px;border-radius:8px;background:#000}
@@ -193,6 +201,7 @@ a{color:var(--y)}
     <label for="sCity">Población por defecto</label><input id="sCity" placeholder="Terrassa">
     <label for="sMaps">App de mapas</label>
     <select id="sMaps"><option value="g">Google Maps</option><option value="w">Waze</option></select>
+    <label><input type="checkbox" id="sConfirm" style="width:auto"> Revisar cada foto antes de seguir («Siguiente»)</label>
     <label><input type="checkbox" id="sAuto" style="width:auto"> Al marcar una parada, abrir sola la navegación a la siguiente</label>
     <label for="sZone">Códigos postales de mi zona (opcional)</label><input id="sZone" placeholder="08221, 08222, 08224" inputmode="numeric">
     <p class="tip">Si los pones, cualquier paquete con otro CP queda «a revisar» y no entra en la ruta.</p>
@@ -226,6 +235,16 @@ a{color:var(--y)}
   <video id="camV" playsinline muted autoplay></video>
   <div id="guide"><span>Destinatario aquí · móvil a 25-30 cm</span></div>
   <div id="camTop"><div id="camCnt">0 añadidas</div><div id="camLast"></div></div>
+  <div id="conf" hidden>
+    <div id="cHead"></div>
+    <img id="cImg" alt="Foto de la etiqueta (tocar para ampliar)">
+    <input id="cAddr" placeholder="Calle y número" aria-label="Calle y número">
+    <div class="row"><input id="cCp" placeholder="CP" inputmode="numeric" maxlength="5" aria-label="CP" style="flex:0 0 38%"><input id="cCity" placeholder="Población" aria-label="Población"></div>
+    <input id="cExtra" placeholder="Piso / puerta" aria-label="Piso y puerta">
+    <button id="cPrio" class="s" style="width:100%">No prioritario</button>
+    <div class="row" style="margin-top:10px"><button id="cNo" class="s" style="flex:0 0 38%">✕ Descartar</button><button id="cOk">✔ Siguiente</button></div>
+    <div id="cLeft" class="tip" style="text-align:center;margin-top:6px"></div>
+  </div>
   <div id="camBar">
     <div class="row" style="margin-bottom:10px">
       <button id="camPrio" class="s">No prioritario</button>
