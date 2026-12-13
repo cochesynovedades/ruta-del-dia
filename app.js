@@ -1,6 +1,6 @@
 /* Ruta del día — app de reparto (todo se guarda en el móvil) */
 {
-const VER = '13-12 10:23';   // la cambia publicar.sh
+const VER = '13-12 10:46';   // la cambia publicar.sh
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

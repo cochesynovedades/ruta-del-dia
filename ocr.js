@@ -33,7 +33,7 @@ function fixFloor(e){
   return e.split(' · ').map(p => {
     const t = p.trim().split(/\s+/);
     if (t.length === 2 && /^\d{1,2}[^a-zA-Z0-9\s]?[o9]?$|^\d{1,2}[%*?º°]$/.test(t[0].replace(/[º°%*?]/, m => m)) && /^\d([ªa3*?%4]|[^\s]?)$/.test(t[1]))
-      return t[0].match(/^\d{1,2}/)[0] + 'º ' + t[1][0] + 'ª';
+      { const f = t[0].match(/^\d{1,2}/)[0]; return (f.length === 2 && /[90]$/.test(f) ? f[0] : f) + 'º ' + t[1][0] + 'ª'; }
     if (t.length === 1 && /^\d{1,2}[º°%*?o]$/.test(t[0])) return t[0].match(/^\d{1,2}/)[0] + 'º';
     return p.replace(/\b(\d{1,2})\s?[o°]\b/g, '$1º').replace(/\b(\d)\s?a\b/g, '$1ª').trim();
   }).filter(Boolean).join(' · ');
@@ -49,7 +49,7 @@ function fixType(line){
 /* ---------- interpretar el texto ---------- */
 function parse(input, opts = {}){
   const L = (typeof input === 'string' ? input.split(/\r?\n/).map(t => ({ t, h: 0 })) : input)
-    .map(o => ({ t: fixType(clean(o.t)), h: o.h || 0, nc: o.nc ?? 100 })).filter(o => /[a-z0-9]/i.test(o.t) && o.t.length >= 2);
+    .map(o => ({ t: fixType(clean(o.t)), h: o.h || 0, nc: o.nc ?? 100, nw: o.nw })).filter(o => /[a-z0-9]/i.test(o.t) && o.t.length >= 2);
   const T = L.map(o => o.t), warn = [];
   const di = T.findIndex(t => DEST_RE.test(t)), si = T.findIndex(t => SEND_RE.test(t));
   const sendSet = new Set();
@@ -58,7 +58,9 @@ function parse(input, opts = {}){
   // candidatos a código postal
   const cands = [];
   T.forEach((t, i) => {
-    const fx = fixDigits(t), m = fx.match(CP_RE); if (!m) return;
+    const fx = fixDigits(t); let m = null;
+    for (const w of fx.split(/\s+/)) { const ww = w.replace(/^(c\.?p\.?:?)/i, '').replace(/[,.;:()]+$/, ''); if (/^\d{5}$/.test(ww) && CP_RE.test(ww)) { m = [ww]; break; } }
+    if (!m) return;
     let sc = 0;
     if (sendSet.has(i)) sc -= 10;
     if (di >= 0) sc += i > di ? 6 : -4;
@@ -71,7 +73,7 @@ function parse(input, opts = {}){
   cands.sort((a, b) => b.sc - a.sc);
   const best = cands[0];
   if (!best) warn.push('No encuentro el código postal.');
-  if (cands.length > 1 && best && cands[1].cp !== best.cp && cands[1].sc >= best.sc - 1.5) warn.push('Hay dos direcciones posibles: comprueba que es la del destinatario.');
+  if (cands.length > 1 && best && cands[1].cp !== best.cp && cands[1].sc >= best.sc - 1.5 && !(opts.area && best.cp.startsWith(opts.area) && !cands[1].cp.startsWith(opts.area))) warn.push('Hay dos direcciones posibles: comprueba que es la del destinatario.');
   if (!best && !L.length) return { addr: '', cp: '', city: '', extra: '', warn: ['No he podido leer nada.'], good: false, score: -5 };
 
   // calle: la línea más cercana por encima del CP (o en la misma línea, antes del CP)
@@ -100,16 +102,21 @@ function parse(input, opts = {}){
   if (m && (FLOOR_RE.test(m[2]) || /^\d/.test(m[2]) || /,/.test(street))) { street = m[1]; extraParts.unshift(m[2]); }
   let extra = fixFloor(extraParts.map(clean).filter(e => e && !/^(espa[ñn]a|spain)$/i.test(e) && (FLOOR_RE.test(e) || /^\d{1,2}\s?\S?\s+\d\S?$/.test(e) || /^(esc|bloq|blq|portal|casa|nave)\b/i.test(e))).join(' · '));
   street = clean(street.replace(/(\d+[a-zA-Z]?)(\s+[^\d\s]{1,2})+\s*$/, '$1'));   // «104 E» → «104»
+  city = city.replace(/[^\p{L})]+$/u, '').replace(/(\s+[\p{L}\d]{1})+$/u, '');
   street = tc(street); city = tc(city);
   if (!street) warn.push('No encuentro la calle.');
   else if (!/\d|s\/n/i.test(street)) warn.push('La calle no tiene número.');
-  if (di < 0 && si < 0 && !opts.area && cands.length > 1) warn.push('No distingo remitente y destinatario.');
+  if (di < 0 && si < 0 && !opts.area && new Set(cands.map(c => c.cp)).size > 1) warn.push('No distingo remitente y destinatario.');
   if (street && !STREET_RE.test(street)) warn.push('No reconozco el tipo de vía (calle, avenida…): compruébalo.');
-  const nc = Math.min(si2 >= 0 ? L[si2].nc : 100, best ? L[best.i].nc : 100);
-  if (street && best && nc < 70) warn.push('Número o código postal poco claros: compruébalos con la foto.');
+  const wc = (i, pred) => { const ws = L[i]?.nw; if (!ws) return L[i] ? L[i].nc : 100; const w = ws.find(pred); return w ? w.c : 100; };
+  const portal = (street.match(/\d+/) || [''])[0];
+  const nc = Math.min(si2 >= 0 ? wc(si2, w => portal && w.t.replace(/\D/g, '') === portal) : (best ? wc(best.i, w => portal && w.t.replace(/\D/g, '') === portal) : 100),
+                      best ? wc(best.i, w => fixDigits(w.t).includes(best.cp)) : 100);
+  if (street && best && nc < 50) warn.push('Número o código postal poco claros: compruébalos con la foto.');
+  const soft = street && best && nc < 70 ? ['Número con algo de duda: compruébalo con la foto.'] : [];
   const good = !!(street && best && /\d|s\/n/i.test(street) && !warn.length);
   const score = (best ? 3 : 0) + (street ? 2 : 0) + (/\d/.test(street) ? 2 : 0) + (STREET_RE.test(street) ? 1 : 0) + (extra ? .5 : 0) - warn.length * 1.5;
-  return { addr: street, cp: best ? best.cp : '', city, extra, warn, good, score };
+  return { addr: street, cp: best ? best.cp : '', city, extra, warn, soft, good, score };
 }
 
 /* versión 1 (la de antes), solo para comparar en el banco de pruebas */
@@ -211,6 +218,14 @@ function prep(src, r, kind, scale, rot = 0){
   }
   let g = level(grayOf(c));
   if (kind === 'sauvola') g = sauvola(g, c.width, c.height);
+  if (kind === 'otsu') {   // blanco y negro con un único corte: sencillo, va bien en etiquetas limpias
+    const hist = new Array(256).fill(0); for (const v of g) hist[v | 0]++;
+    let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+    let sB = 0, wB = 0, best = 0, th = 128; const N = g.length;
+    for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = N - wB; if (!wF) break; sB += t * hist[t];
+      const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best) { best = v; th = t; } }
+    for (let i = 0; i < g.length; i++) g[i] = g[i] > th ? 255 : 0;
+  }
   if (kind === 'sharp') g = sauvola(level(unsharp(g, c.width, c.height)), c.width, c.height, 0.12);
   putGray(c, g); return c;
 }
@@ -266,7 +281,7 @@ function parseList(L, opts = {}){
 async function rec(sched, c){ const { data } = await sched.addJob('recognize', c, {}, { text: true, blocks: true }); return data; }
 function linesOf(data){
   const out = [];
-  for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) { const nw = (l.words || []).filter(w => /^\d{1,5}[a-zA-Z]?[,.]?$/.test(w.text)); out.push({ t: l.text.trim(), h: l.bbox.y1 - l.bbox.y0, nc: nw.length ? Math.min(...nw.map(w => w.confidence)) : 100 }); }
+  for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) { const nw = (l.words || []).filter(w => /^\d{1,5}[a-zA-Z]?[,.]?$/.test(w.text)); out.push({ t: l.text.trim(), h: l.bbox.y1 - l.bbox.y0, nc: nw.length ? Math.min(...nw.map(w => w.confidence)) : 100, nw: nw.map(w => ({ t: w.text, c: w.confidence })) }); }
   return out.length ? out : (data.text || '').split('\n').map(t => ({ t, h: 0 }));
 }
 const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
@@ -282,7 +297,7 @@ async function read(sched, src, opts = {}){
   let rect = lab || full, best = null; const tries = [];
   const base = r => Math.max(1, Math.min(4, 2000 / r.w));
   const run = async (kind, scale, rot = 0, rr = rect) => {
-    if (tries.length >= (opts.fast ? 3 : 5)) return { p: { good: false }, conf: 0, chars: 0, h: 0 };   // tope de pasadas
+    if (!rot && tries.filter(t => !t.includes('@')).length >= (opts.fast ? 3 : 5)) return { p: { good: false }, conf: 0, chars: 0, h: 0 };   // tope de pasadas
     const data = await rec(sched, prep(src, rr, kind, scale, rot)), L = linesOf(data);
     const p = parse(L, opts), conf = data.confidence || 0;
     const res = { list: parseList(L, opts), p, text: data.text, conf, kind, scale, rot, rect: rr, h: median(L.map(l => l.h).filter(h => h > 3)), chars: ((data.text || '').match(/[a-z0-9]/gi) || []).length };
@@ -303,7 +318,7 @@ async function read(sched, src, opts = {}){
   const fin = () => {
     if (agreed) return { ...agreed, tries, label: !!lab, confirmed: true };
     const msg = oks.length > 1 ? 'Las lecturas no coinciden entre sí: compruébala con la foto.' : oks.length ? 'Solo una lectura clara: compruébala con la foto.' : '';
-    const p = { ...best.p, good: false, warn: msg ? [...best.p.warn, msg] : best.p.warn };
+    const p = { ...best.p, good: false, warn: [...best.p.warn, ...(best.p.soft || []), ...(msg ? [msg] : [])] };
     return { ...best, p, tries, label: !!lab, confirmed: false };
   };
   let r = await run('level', base(rect));
@@ -322,10 +337,10 @@ async function read(sched, src, opts = {}){
     return { ...first, list: rows, tries, label: !!lab, confirmed: false };
   }
   check(r);
-  for (const k of ['sauvola', 'sharp']) { if (opts.fast && k === 'sharp' && !oks.length) break; r = await run(k, best.scale); if (check(r)) return fin(); }
+  for (const k of ['sauvola', 'otsu', 'sharp']) { if (opts.fast && k === 'sharp') break; r = await run(k, best.scale); if (check(r)) return fin(); }
   if (opts.fast) return fin();
   if (lab) { r = await run('level', base(full), 0, full); if (check(r)) return fin(); }
-  if (!oks.length && (best.chars < 30 || !best.p.cp)) for (const rot of [90, 270]) {
+  if (!oks.length && !(best.p.addr && /d/.test(best.p.addr) && best.p.cp && best.p.cp.startsWith(opts.area || ''))) for (const rot of [90, 270]) {
     r = await run('level', base(rect), rot); check(r);
     if (ok(r)) { r = await run('sauvola', base(rect), rot); if (check(r)) return fin(); break; }
   }
